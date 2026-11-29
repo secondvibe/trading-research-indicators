@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Earnings Reaction  ·  v2.2  ·  2026-11-29 (reaction day = first session after the report; live per-stock analysis, live mode, history)
+// Earnings Reaction  ·  v2.3  ·  2026-11-29 (Pine Screener columns; reaction day = first session after the report; live per-stock analysis, live mode, history)
 // After a stock reports, marks the levels that matter and shows what history says about whether the move
 // HOLDS (stays beyond a level) or EXTENDS further.  Two sources of odds, side by side:
 //   THIS STOCK (live)   the script walks through every past report of the symbol on the chart, groups the
@@ -22,6 +22,12 @@
 //   Purple dotted    extension target = a further half of the reaction
 // Reaction day = the first session after the report: the same day for a before-open report, the next day for an
 // after-close report.  TradingView already places the report on that bar, so it is used as-is (v2.2 fix).
+// PINE SCREENER (v2.3): the script also outputs hidden columns for TradingView's Pine Screener (favorite the
+// script, open tradingview.com/pine-screener, pick a watchlist or an index, timeframe 1D).  They do not draw on the
+// chart.  Columns: days since the reaction, reaction %, gap held, cushion to the pre-earnings close, reaction extreme
+// broken, this stock's 20-day hold odds vs its normal days (and n), the 14-stock study odds, days to the next report,
+// and a state code.  The screener reads only the last ~500 bars, so per-stock n is small there (~8 reports):
+// lean on the study columns.  Typical filter: days since 0-10, |reaction| 2-10, gap held = 1.
 // Odds are historical frequencies, not predictions, and not financial advice.
 // Notion: "PEAD & Earnings Reaction — Research Findings".
 // ═══════════════════════════════════════════════════════════════════════════
@@ -471,7 +477,7 @@ if barstate.islast
         tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
         hc = not (has or useLive) ? color.gray : up ? #00E676 : #FF5252
         infoT := table.new(pos, 1, 9, bgcolor=color.new(color.black, 25), frame_color=color.new(hc, 40), frame_width=1)
-        legend = "Earnings Reaction legend:\nwhite dashed = pre-earnings close · grey dotted = 50% retrace · teal/orange = reaction-day low/high · purple dotted = extension target (+½ move).\nTHIS STOCK = live analysis of this symbol's own past reports in the same direction and size band (n shown; under 15 = low confidence), vs its own normal days at the same distance.\n14-STOCK STUDY = Study 11c, 874 reports on 14 large caps, 2007-2026, vs random levels."
+        legend = "Earnings Reaction legend:\nwhite dashed = pre-earnings close · grey dotted = 50% retrace · teal/orange = reaction-day low/high · purple dotted = extension target (+½ move).\nTHIS STOCK = live analysis of this symbol's own past reports in the same direction and size band (n shown; under 15 = low confidence), vs its own normal days at the same distance.\n14-STOCK STUDY = Study 11c, 874 reports on 14 large caps, 2007-2026, vs random levels.\nPINE SCREENER: this script also feeds hidden columns to tradingview.com/pine-screener (scan a watchlist or an index on 1D): days since reaction, reaction %, gap held, cushion, hold odds, days to next report, state."
         if syminfo.type != "stock"
             infoT.cell(0, 0, wrap("Earnings Reaction · stocks only", 64), text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip=legend)
             infoT.cell(0, 1, wrap("This symbol has no earnings reports. Open a stock chart.", 64), text_color=color.new(color.white, 30), text_size=tsz, text_halign=text.align_left)
@@ -560,3 +566,29 @@ alertcondition(newEv, "Earnings reaction recorded", "{{ticker}}: earnings reacti
 alertcondition(pcNow, "Pre-earnings close touched (gap given back)", "{{ticker}} touched its pre-earnings close: the earnings gap has been given back and the hold odds no longer apply. Review any position that relied on the move holding.")
 alertcondition(exNow, "Reaction-day extreme broken", "{{ticker}} broke the reaction-day low (after an up move) or high (after a down move): the earnings move is weakening. The pre-earnings close is the next level.")
 alertcondition(tgNow, "Extension target reached (+½ move)", "{{ticker}} reached a further half of its earnings move. In the 14-stock study this happened about as often as at random levels.")
+
+// ───────────────────────── Pine Screener columns (v2.3; hidden on the chart) ─────────────────────────
+// Read on a 1D scan.  Each title explains the column; 1/0 columns are yes/no.  State code:
+//   1 = reaction day 0-20, gap intact, reaction extreme intact   2 = gap intact but the reaction extreme is broken
+//   3 = gap given back (pre-earnings close touched)              0 = no report in the last 20 trading days
+scrDisp  = display.pine_screener + display.data_window
+inWin    = has and (eProv or eSince <= 20)
+cushion  = has and close > 0 ? (up ? (close - ePC) : (ePC - close)) / close * 100 : na
+heldNow  = has and eSince <= 42 ? (pcHit ? 0 : 1) : na
+stCode   = not inWin ? 0 : pcHit ? 3 : exHit ? 2 : 1
+daysNext = not na(futT) and futT > timenow ? math.round((futT - timenow) / 86400000.0) : na
+plot(has ? eSince : na, "Days since reaction (0 = today)", display=scrDisp)
+plot(mvConf, "Reaction % (vs pre-earnings close)", display=scrDisp)
+plot(heldNow, "Gap held (1 = pre-earnings close not touched yet)", display=scrDisp)
+plot(cushion, "Cushion to pre-earnings close % (below 0 = gap filled)", display=scrDisp)
+plot(has and eSince <= 42 ? (exHit ? 1 : 0) : na, "Reaction-day extreme broken (1 = yes)", display=scrDisp)
+plot(has ? sPC20 : na, "This stock: held 20d % (same direction and size)", display=scrDisp)
+plot(has ? sPC20 - sPC20b : na, "This stock: hold edge vs its normal days (pts)", display=scrDisp)
+plot(has ? sN : na, "This stock: past reactions used (n; under 15 = low confidence)", display=scrDisp)
+plot(has ? pc20.get(b) : na, "14-stock study: held 20d % at this size", display=scrDisp)
+plot(has ? pc20.get(b) - pc20r.get(b) : na, "14-stock study: hold edge vs random (pts)", display=scrDisp)
+plot(daysNext, "Days to next report (calendar)", display=scrDisp)
+plot(stCode, "State (1 intact, 2 extreme broken, 3 gap filled, 0 none)", display=scrDisp)
+alertcondition(inWin and not pcHit, "Screener: earnings gap intact (reaction day 0-20)", "{{ticker}}: within 20 trading days of an earnings reaction and the pre-earnings close has not been touched. Open the chart for this stock's hold history. Context, not a signal.")
+alertcondition(inWin and not pcHit and not na(cushion) and cushion < 2, "Screener: testing the pre-earnings close (cushion under 2%)", "{{ticker}}: price is within 2% of its pre-earnings close with the gap still intact. This is the level that decides whether the earnings move holds. Review positions that rely on it.")
+alertcondition(not na(daysNext) and daysNext <= 10, "Screener: reports within 10 days", "{{ticker}} reports earnings within 10 calendar days. Open the chart: the history table shows its past reaction sizes and whether the gap held.")
