@@ -16,7 +16,7 @@ kept there and is not in this repo (see `.gitignore`).
 | `vol_regime.pine` | Vol Regime (VIX) | v1.1 | VIX band 18-28, term structure, card 1.6 gate | Card study (card 1.6 passes) |
 | `daily_regime.pine` | ES Daily Bias | v3.2 | Morning bias from S&P signals (context, not a trigger) | Bias study |
 | `trendline_breaks.pine` | Trendlines & Breaks | v9.3 | Auto trendlines, live current-trend lines, break / retest labels | Study 7: no edge, drawing aid only |
-| `earnings_reaction.pine` | Earnings Reaction | v2.3 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns | Study 11c |
+| `earnings_reaction.pine` | Earnings Reaction | v2.4 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns with evidence tier | Study 11c |
 | `retired/expected_move.pine` | Expected Move Bands | v3 | Retired 2026-11-29 (noise; strikes picked by delta) | — |
 
 Every indicator follows the same rule: each signal, label and alert explains what it means and what to do next,

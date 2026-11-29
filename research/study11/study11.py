@@ -56,12 +56,18 @@ for s in SYMS:
     e = e[e.date != "2012-05-18"]                       # first bar of the META-based run: carried-over value, not a report
     dates = d.date.values.astype("datetime64[D]")
     o, h, l, c = (d[k].values for k in ("open", "high", "low", "close"))
+    vol = d["volume"].values
     mu = np.nanmean(c[1:] / c[:-1] - 1) * 100            # average daily % drift
     past = []
     for _, ev in e.iterrows():
         r0 = int(np.searchsorted(dates, np.datetime64(ev.date.date(), "D")))
         if r0 < 2 or r0 + 2 >= len(d): continue
-        R = r0   # v2: TradingView already places the report on the first session that can react (same day if before the open, next day if after the close)
+        # v3 (indicator v2.4): confirm the stamp; move to a neighbour only if it has the biggest open gap AND >= the stamp's volume
+        if r0 < 3 or r0 + 1 >= len(d): continue
+        gg = {k: abs(o[r0 + k] / c[r0 + k - 1] - 1) for k in (-1, 0, 1)}
+        kk = -1 if (gg[-1] > gg[0] and gg[-1] >= gg[1]) else (1 if (gg[1] > gg[0] and gg[1] > gg[-1]) else 0)
+        if kk != 0 and not (vol[r0 + kk] >= vol[r0] and vol[r0] > 0): kk = 0
+        R = r0 + kk
         if R + 2 >= len(d): continue
         PC = c[R - 1]; d1 = (c[R] / PC - 1) * 100
         im = np.mean(past[-8:]) if len(past) >= 4 else np.nan

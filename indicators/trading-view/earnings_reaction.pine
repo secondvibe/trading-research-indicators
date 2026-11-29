@@ -1,12 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Earnings Reaction  ·  v2.3  ·  2026-11-29 (Pine Screener columns; reaction day = first session after the report; live per-stock analysis, live mode, history)
+// Earnings Reaction  ·  v2.4  ·  2026-11-29 (reaction day confirmed by gap + volume; evidence tier, cushion in ATRs, trimmed screener columns)
 // After a stock reports, marks the levels that matter and shows what history says about whether the move
 // HOLDS (stays beyond a level) or EXTENDS further.  Two sources of odds, side by side:
 //   THIS STOCK (live)   the script walks through every past report of the symbol on the chart, groups the
 //                       reactions by direction and size (0-2%, 2-5%, 5%+), and measures how often the levels held
 //                       or extended.  Baseline = the same stock's normal (non-earnings) days at the same distance.
 //                       n is always shown; under 15 is flagged "low confidence".
-//   14-STOCK STUDY      fixed odds from Study 11c (14 large caps, 874 reports, 2007-2026) as a cross-check.
+//   14-STOCK STUDY      fixed odds from Study 11c (14 large caps, 873 reports, 2007-2026) as a cross-check.
 // LIVE MODE (intraday chart, extended hours on): around a report, the move of the current price vs the last
 // regular-session close is treated as a provisional reaction and analysed the same way.  It updates every bar;
 // the real reaction is fixed by the regular-session close.
@@ -21,13 +21,23 @@
 //   Teal / orange    reaction-day low / high
 //   Purple dotted    extension target = a further half of the reaction
 // Reaction day = the first session after the report: the same day for a before-open report, the next day for an
-// after-close report.  TradingView already places the report on that bar, so it is used as-is (v2.2 fix).
+// after-close report.  v2.4: TradingView's report stamp is checked against the price action.  It is often one bar
+// LATE for before-open reporters (CAT, HD, JPM, DE...).  The script compares the stamped bar with the bar before and
+// after it and moves to a neighbour only when that bar had BOTH the biggest opening gap AND at least the stamped
+// bar's volume.  14-stock check (932 reports): moves 18%, matches every case where gap and volume agree, and keeps
+// the stamp 97% of the time when they disagree.
 // PINE SCREENER (v2.3): the script also outputs hidden columns for TradingView's Pine Screener (favorite the
 // script, open tradingview.com/pine-screener, pick a watchlist or an index, timeframe 1D).  They do not draw on the
-// chart.  Columns: days since the reaction, reaction %, gap held, cushion to the pre-earnings close, reaction extreme
-// broken, this stock's 20-day hold odds vs its normal days (and n), the 14-stock study odds, days to the next report,
-// and a state code.  The screener reads only the last ~500 bars, so per-stock n is small there (~8 reports):
-// lean on the study columns.  Typical filter: days since 0-10, |reaction| 2-10, gap held = 1.
+// chart.  Ten columns, in scan order: EVIDENCE TIER (sort by this), days since the reaction, reaction %, cushion to
+// the pre-earnings close in ATRs and in %, the 14-stock study's hold edge, this stock's 20-day hold % and its n,
+// days to the next report, and a state code.  More values (stock edge vs normal days, study hold %, gap held,
+// extreme broken) are in the Data Window.  The screener reads only ~500 bars, so per-stock n is small (3-8).
+// Evidence tier (gap must be intact and the reaction 0-20 trading days old, otherwise 0):
+//   3 = the study shows a hold edge at this size (2-10%, either direction) AND this stock's own record agrees
+//       (n >= 5 and it held at least as often as on its normal days)
+//   2 = study edge at this size, but this stock's record is thin or disagrees
+//   1 = gap intact, but no study edge at this size (moves under 2% or over 10%)
+// A tier summarises the research; it is not a trade signal.
 // Odds are historical frequencies, not predictions, and not financial advice.
 // Notion: "PEAD & Earnings Reaction — Research Findings".
 // ═══════════════════════════════════════════════════════════════════════════
@@ -119,6 +129,7 @@ aggB(float[] mv, float[] o1, float[] b1, float[] o2, float[] b2, float[] o3, flo
 evt() =>
     ea = request.earnings(syminfo.tickerid, earnings.actual,   barmerge.gaps_on, ignore_invalid_symbol=true)
     ee = request.earnings(syminfo.tickerid, earnings.estimate, barmerge.gaps_on, ignore_invalid_symbol=true)
+    atrD = ta.atr(14)
     lo20 = ta.lowest(low, 20)
     hi20 = ta.highest(high, 20)
     lo10 = ta.lowest(low, 10)
@@ -176,6 +187,7 @@ evt() =>
     var float[] eEEa = array.new<float>()
     var int firstOpen = 0
     var bool  pend = false
+    var bool  provM1 = false
     var float g0 = na
     var float pc0 = na
     var float h0 = na
@@ -203,9 +215,17 @@ evt() =>
         mxH := na(mxH) ? high : math.max(mxH, high)
     // bar after a report: decide which bar was the reaction day
     if pend
-        g1 = math.abs(open / close[1] - 1)
-        curR = false   // v2.2: the report bar IS the reaction day; the old 'bigger gap' rule could pick a later day
-        if curR
+        // v2.4: k = -1 (bar before the stamp), 0 (stamp), +1 (bar after).  Move off the stamp only when the
+        // neighbour has the biggest opening gap AND at least the stamped bar's volume.
+        gM = close[3] > 0 ? math.abs(open[2] / close[3] - 1) : 0.0
+        gS = math.abs(open[1] / close[2] - 1)
+        gP = math.abs(open / close[1] - 1)
+        k = gM > gS and gM >= gP ? -1 : gP > gS and gP > gM ? 1 : 0
+        if k == -1 and not (nz(volume[2]) >= nz(volume[1]) and nz(volume[1]) > 0)
+            k := 0
+        if k == 1 and not (nz(volume) >= nz(volume[1]) and nz(volume[1]) > 0)
+            k := 0
+        if k == 1
             PC := close[1]
             HI := high
             LO := low
@@ -214,6 +234,15 @@ evt() =>
             since := 0
             mnL := na
             mxH := na
+        else if k == -1
+            PC := close[3]
+            HI := high[2]
+            LO := low[2]
+            CR := close[2]
+            TR := time[2]
+            since := 2
+            mnL := math.min(low[1], low)
+            mxH := math.max(high[1], high)
         else
             PC := pc0
             HI := h0
@@ -229,15 +258,15 @@ evt() =>
         past.push(math.abs(CR / PC - 1) * 100)
         if past.size() > 8
             past.shift()
-        eRb.push(curR ? bar_index : bar_index - 1)
+        eRb.push(bar_index - 1 + k)
         eRt.push(TR)
         ePCa.push(PC)
         eHIa.push(HI)
         eLOa.push(LO)
         eCRa.push(CR)
         eMv.push((CR / PC - 1) * 100)
-        eMn.push(na)
-        eMx.push(na)
+        eMn.push(k == -1 ? low[1] : na)
+        eMx.push(k == -1 ? high[1] : na)
         oPC10.push(na)
         oPC20.push(na)
         oEx10.push(na)
@@ -265,6 +294,9 @@ evt() =>
         t0 := time
         ea0 := ea
         ee0 := ee
+        // provisional: if the bar before the stamp already shows the bigger gap on at least the same volume, the
+        // stamp is late (typical for before-open reports) and yesterday was the reaction
+        provM1 := close[2] > 0 and math.abs(open[1] / close[2] - 1) > g0 and nz(volume[1]) >= nz(volume) and nz(volume) > 0
     // follow every open event for 20 days and score it
     nE = eRb.size()
     if nE > firstOpen
@@ -310,23 +342,24 @@ evt() =>
         for i = last to math.max(0, last - 11)
             hist += (hist == "" ? "" : "|") + str.tostring(eRt.get(i)) + "," + f1(eMv.get(i)) + "," + (na(eEAa.get(i)) ? "x" : str.tostring(eEAa.get(i), "#.##")) + "," + (na(eEEa.get(i)) ? "x" : str.tostring(eEEa.get(i), "#.##")) + "," + f1(oR5.get(i)) + "," + f1(oR10.get(i)) + "," + f1(oR21.get(i)) + "," + f1(oR42.get(i)) + "," + (na(oPC20.get(i)) ? "x" : str.tostring(oPC20.get(i)))
     prov = pend
-    [prov ? pc0 : PC, prov ? h0 : HI, prov ? l0 : LO, prov ? c0 : CR, prov ? t0 : TR, prov ? ea0 : EA, prov ? ee0 : EE, typ, prov ? 0 : since, prov ? na : mnL, prov ? na : mxH, prov, stats, eRb.size(), hist]
+    pm = prov and provM1
+    [prov ? (pm ? close[2] : pc0) : PC, prov ? (pm ? high[1] : h0) : HI, prov ? (pm ? low[1] : l0) : LO, prov ? (pm ? close[1] : c0) : CR, prov ? (pm ? time[1] : t0) : TR, prov ? ea0 : EA, prov ? ee0 : EE, typ, prov ? (pm ? 1 : 0) : since, prov ? (pm ? low : na) : mnL, prov ? (pm ? high : na) : mxH, prov and not pm, stats, eRb.size(), hist, atrD]
 
-[ePC, eHI, eLO, eCR, eTR, eEA, eEE, eTyp, eSince, eMinL, eMaxH, eProv, stats, nRep, hist] = request.security(syminfo.tickerid, "D", evt(), lookahead=barmerge.lookahead_off)
+[ePC, eHI, eLO, eCR, eTR, eEA, eEE, eTyp, eSince, eMinL, eMaxH, eProv, stats, nRep, hist, eATR] = request.security(syminfo.tickerid, "D", evt(), lookahead=barmerge.lookahead_off)
 
-// ───────────────────────── 14-stock study tables (Study 11c) ─────────────────────────
+// ───────────────────────── 14-stock study tables (Study 11c, re-run 2026-11-29 with the v2.4 reaction-day rule) ─────────────────────────
 // Buckets: 0 down >10% · 1 -10..-5 · 2 -5..-2 · 3 -2..0 · 4 0..+2 · 5 +2..+5 · 6 +5..+10 · 7 up >10%
-var int[] nB     = array.from(41, 119, 116, 151, 126, 147, 114, 60)
-var int[] pc10   = array.from(93, 81, 53, 19, 16, 54, 82, 93)
-var int[] pc10r  = array.from(88, 67, 34, 12, 18, 46, 71, 87)
-var int[] pc20   = array.from(88, 67, 36, 12, 13, 42, 71, 87)
-var int[] pc20r  = array.from(76, 53, 23, 8, 13, 37, 60, 78)
-var int[] hf20   = array.from(57, 39, 24, 7, 10, 28, 50, 58)
-var int[] hf20r  = array.from(48, 28, 12, 5, 8, 22, 36, 53)
-var int[] ex10   = array.from(54, 46, 45, 33, 34, 33, 46, 55)
-var int[] ex10r  = array.from(43, 28, 29, 20, 27, 32, 38, 47)
-var int[] tg20   = array.from(55, 64, 82, 88, 93, 77, 73, 55)
-var int[] tg20r  = array.from(44, 60, 78, 90, 96, 89, 77, 56)
+var int[] nB     = array.from(41, 137, 127, 110, 111, 156, 130, 61)
+var int[] pc10   = array.from(93, 82, 53, 21, 23, 56, 82, 93)
+var int[] pc10r  = array.from(87, 69, 36, 12, 20, 47, 71, 88)
+var int[] pc20   = array.from(85, 65, 36, 13, 19, 46, 72, 87)
+var int[] pc20r  = array.from(76, 53, 24, 7, 15, 37, 61, 78)
+var int[] hf20   = array.from(55, 39, 22, 6, 11, 28, 50, 57)
+var int[] hf20r  = array.from(50, 29, 12, 5, 9, 22, 37, 54)
+var int[] ex10   = array.from(54, 46, 39, 35, 36, 35, 47, 54)
+var int[] ex10r  = array.from(43, 27, 26, 22, 27, 31, 35, 48)
+var int[] tg20   = array.from(52, 62, 82, 91, 89, 76, 70, 54)
+var int[] tg20r  = array.from(41, 63, 78, 90, 95, 88, 77, 55)
 
 bucketOf(float m) =>
     m <= -10 ? 0 : m <= -5 ? 1 : m <= -2 ? 2 : m <= 0 ? 3 : m <= 2 ? 4 : m <= 5 ? 5 : m <= 10 ? 6 : 7
@@ -415,7 +448,7 @@ stockVerdict() =>
         v := z >= 2 ? "has held its pre-earnings close clearly better than on normal days" : d >= 5 ? "leans toward holding (not significant)" : d <= -5 ? "has given the gap back more often than on normal days" : "held no better than on its normal days"
     v
 studyVerdict() =>
-    b == 1 or b == 2 or b == 6 ? "the 14-stock study shows a hold edge at this size" : b == 3 or b == 4 ? "the 14-stock study says small reactions usually refill" : "the 14-stock study shows no clear edge at this size"
+    b == 1 or b == 2 or b == 5 or b == 6 ? "the 14-stock study shows a hold edge at this size" : b == 3 or b == 4 ? "the 14-stock study says small reactions usually refill" : "the 14-stock study shows no clear edge at this size"
 readTxt() =>
     side = up ? "put side, below the pre-earnings close" : "call side, above the pre-earnings close"
     extTxt = na(sTg) or na(sTgb) ? "" : (sTg - sTgb >= 10 ? " Extension (+½ move) has been more common than normal on this stock." : " No extension edge: +½ move reached " + pf(sTg) + " vs " + pf(sTgb) + " on normal days.")
@@ -477,7 +510,7 @@ if barstate.islast
         tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
         hc = not (has or useLive) ? color.gray : up ? #00E676 : #FF5252
         infoT := table.new(pos, 1, 9, bgcolor=color.new(color.black, 25), frame_color=color.new(hc, 40), frame_width=1)
-        legend = "Earnings Reaction legend:\nwhite dashed = pre-earnings close · grey dotted = 50% retrace · teal/orange = reaction-day low/high · purple dotted = extension target (+½ move).\nTHIS STOCK = live analysis of this symbol's own past reports in the same direction and size band (n shown; under 15 = low confidence), vs its own normal days at the same distance.\n14-STOCK STUDY = Study 11c, 874 reports on 14 large caps, 2007-2026, vs random levels.\nPINE SCREENER: this script also feeds hidden columns to tradingview.com/pine-screener (scan a watchlist or an index on 1D): days since reaction, reaction %, gap held, cushion, hold odds, days to next report, state."
+        legend = "Earnings Reaction legend:\nwhite dashed = pre-earnings close · grey dotted = 50% retrace · teal/orange = reaction-day low/high · purple dotted = extension target (+½ move).\nTHIS STOCK = live analysis of this symbol's own past reports in the same direction and size band (n shown; under 15 = low confidence), vs its own normal days at the same distance.\n14-STOCK STUDY = Study 11c, 873 reports on 14 large caps, 2007-2026, vs random levels.\nPINE SCREENER: this script also feeds hidden columns to tradingview.com/pine-screener (scan a watchlist or an index on 1D). Sort by Evidence tier: 3 = study edge at this size and this stock agrees, 2 = study edge only, 1 = gap intact but no edge, 0 = gap filled or no recent report."
         if syminfo.type != "stock"
             infoT.cell(0, 0, wrap("Earnings Reaction · stocks only", 64), text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip=legend)
             infoT.cell(0, 1, wrap("This symbol has no earnings reports. Open a stock chart.", 64), text_color=color.new(color.white, 30), text_size=tsz, text_halign=text.align_left)
@@ -491,10 +524,10 @@ if barstate.islast
             infoT.cell(0, 2, wrap("THIS STOCK · past " + bandName + " reactions (n=" + str.tostring(sN) + firstYr + ")" + (lowConf ? " · LOW CONFIDENCE" : ""), 64), text_color=lowConf ? color.new(color.orange, 0) : color.white, text_size=tsz, text_halign=text.align_left, tooltip="Every past report of this symbol in TradingView's history, reaction day chosen the same way, scored over the following 10 and 20 trading days. Normal-day figure = how often a level the same distance away held on this stock's days without a report.")
             infoT.cell(0, 3, wrap("  HOLD pre-earnings close: 10d " + pf(sPC10) + " (normal " + pf(sPC10b) + ") · 20d " + pf(sPC20) + " (normal " + pf(sPC20b) + ") · reaction " + (up ? "low" : "high") + " 10d " + pf(sEx10) + " (" + pf(sEx10b) + ")", 64), text_color=color.new(#80CBC4, 0), text_size=tsz, text_halign=text.align_left)
             infoT.cell(0, 4, wrap("  EXTEND +½ move in 20d: " + pf(sTg) + " (normal " + pf(sTgb) + ") · avg 20d drift " + (na(sDr) ? "n/a" : str.tostring(sDr, "+#.0;-#.0") + "%"), 64), text_color=color.new(#CE93D8, 0), text_size=tsz, text_halign=text.align_left, tooltip="Drift = average move over the 20 days after the reaction close, in the reaction's direction, minus this stock's normal 20-day drift. Positive = kept going.")
-            infoT.cell(0, 5, wrap("14-STOCK STUDY · " + bucketName(b) + " (n=" + str.tostring(nB.get(b)) + "): hold 20d " + odds(pc20, pc20r, b) + " · extend " + odds(tg20, tg20r, b), 64), text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip="Study 11c cross-check: 874 reports on 14 large caps, 2007-2026. Hold = pre-earnings close not touched within 20 days. Extend = a further half-move reached within 20 days.")
+            infoT.cell(0, 5, wrap("14-STOCK STUDY · " + bucketName(b) + " (n=" + str.tostring(nB.get(b)) + "): hold 20d " + odds(pc20, pc20r, b) + " · extend " + odds(tg20, tg20r, b), 64), text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip="Study 11c cross-check: 873 reports on 14 large caps, 2007-2026. Hold = pre-earnings close not touched within 20 days. Extend = a further half-move reached within 20 days.")
             infoT.cell(0, 6, wrap(statusTxt(), 64), text_color=pcHit or exHit ? color.new(color.orange, 0) : useLive ? color.new(color.aqua, 0) : color.new(color.white, 15), text_size=tsz, text_halign=text.align_left)
             infoT.cell(0, 7, wrap("Read: " + readTxt(), 64), text_color=color.new(color.yellow, 10), text_size=tsz, text_halign=text.align_left, tooltip="Plain-English summary of this stock's history and the 14-stock study for this size of move. Context for planning strikes or stops, not a trade signal.")
-            infoT.cell(0, 8, wrap("Historical frequencies, not predictions. Down-move hold edge weaker after 2019 in the study. Not financial advice.", 64), text_color=color.new(color.orange, 20), text_size=tsz, text_halign=text.align_left)
+            infoT.cell(0, 8, wrap("Historical frequencies, not predictions. Hold edge weaker after 2018 in the study. Not financial advice.", 64), text_color=color.new(color.orange, 20), text_size=tsz, text_halign=text.align_left)
 
 // ───────────────────────── History table + E markers ─────────────────────────
 var int firstChartT = time
@@ -567,28 +600,38 @@ alertcondition(pcNow, "Pre-earnings close touched (gap given back)", "{{ticker}}
 alertcondition(exNow, "Reaction-day extreme broken", "{{ticker}} broke the reaction-day low (after an up move) or high (after a down move): the earnings move is weakening. The pre-earnings close is the next level.")
 alertcondition(tgNow, "Extension target reached (+½ move)", "{{ticker}} reached a further half of its earnings move. In the 14-stock study this happened about as often as at random levels.")
 
-// ───────────────────────── Pine Screener columns (v2.3; hidden on the chart) ─────────────────────────
-// Read on a 1D scan.  Each title explains the column; 1/0 columns are yes/no.  State code:
-//   1 = reaction day 0-20, gap intact, reaction extreme intact   2 = gap intact but the reaction extreme is broken
-//   3 = gap given back (pre-earnings close touched)              0 = no report in the last 20 trading days
+// ───────────────────────── Pine Screener columns (v2.4; hidden on the chart) ─────────────────────────
+// Read on a 1D scan.  The first ten plots are screener columns in scan order; the rest are in the Data Window.
+// State: 1 = reaction 0-20 days old, gap intact, reaction extreme intact · 2 = gap intact, extreme broken ·
+//        3 = gap given back (pre-earnings close touched) · 0 = no reaction in the last 20 trading days
 scrDisp  = display.pine_screener + display.data_window
 inWin    = has and (eProv or eSince <= 20)
-cushion  = has and close > 0 ? (up ? (close - ePC) : (ePC - close)) / close * 100 : na
+cushPx   = has ? (up ? close - ePC : ePC - close) : na
+cushion  = has and close > 0 ? cushPx / close * 100 : na
+cushATR  = has and not na(eATR) and eATR > 0 ? cushPx / eATR : na
 heldNow  = has and eSince <= 42 ? (pcHit ? 0 : 1) : na
 stCode   = not inWin ? 0 : pcHit ? 3 : exHit ? 2 : 1
-daysNext = not na(futT) and futT > timenow ? math.round((futT - timenow) / 86400000.0) : na
+// the Pine Screener does not supply the next earnings date, so fall back to the last reaction + 91 days (quarterly)
+nextEst  = not na(futT) and futT > timenow ? futT : has ? eTR + 91 * 86400000 : na
+daysNext = not na(nextEst) ? math.round((nextEst - timenow) / 86400000.0) : na
+studyEdge  = b == 1 or b == 2 or b == 5 or b == 6
+stockAgree = sN >= 5 and not na(sPC20) and not na(sPC20b) and sPC20 >= sPC20b
+tier     = not inWin or pcHit ? 0 : studyEdge and stockAgree ? 3 : studyEdge ? 2 : 1
+plot(tier, "Evidence tier (3 study + stock agree, 2 study only, 1 no edge, 0 gap filled / none)", display=scrDisp)
 plot(has ? eSince : na, "Days since reaction (0 = today)", display=scrDisp)
 plot(mvConf, "Reaction % (vs pre-earnings close)", display=scrDisp)
-plot(heldNow, "Gap held (1 = pre-earnings close not touched yet)", display=scrDisp)
-plot(cushion, "Cushion to pre-earnings close % (below 0 = gap filled)", display=scrDisp)
-plot(has and eSince <= 42 ? (exHit ? 1 : 0) : na, "Reaction-day extreme broken (1 = yes)", display=scrDisp)
-plot(has ? sPC20 : na, "This stock: held 20d % (same direction and size)", display=scrDisp)
-plot(has ? sPC20 - sPC20b : na, "This stock: hold edge vs its normal days (pts)", display=scrDisp)
-plot(has ? sN : na, "This stock: past reactions used (n; under 15 = low confidence)", display=scrDisp)
-plot(has ? pc20.get(b) : na, "14-stock study: held 20d % at this size", display=scrDisp)
+plot(cushATR, "Cushion to pre-earnings close (ATRs; under 1 = near the line, below 0 = filled)", display=scrDisp)
+plot(cushion, "Cushion to pre-earnings close %", display=scrDisp)
 plot(has ? pc20.get(b) - pc20r.get(b) : na, "14-stock study: hold edge vs random (pts)", display=scrDisp)
-plot(daysNext, "Days to next report (calendar)", display=scrDisp)
+plot(has ? sPC20 : na, "This stock: held 20d % (same direction and size)", display=scrDisp)
+plot(has ? sN : na, "This stock: past reactions used (n)", display=scrDisp)
+plot(daysNext, "Days to next report (calendar; estimated as last + 91 days when no date is published)", display=scrDisp)
 plot(stCode, "State (1 intact, 2 extreme broken, 3 gap filled, 0 none)", display=scrDisp)
+plot(has ? sPC20 - sPC20b : na, "This stock: hold edge vs its normal days (pts)", display=display.data_window)
+plot(has ? pc20.get(b) : na, "14-stock study: held 20d % at this size", display=display.data_window)
+plot(heldNow, "Gap held (1 = pre-earnings close not touched yet)", display=display.data_window)
+plot(has and eSince <= 42 ? (exHit ? 1 : 0) : na, "Reaction-day extreme broken (1 = yes)", display=display.data_window)
+alertcondition(tier >= 2, "Screener: evidence tier 2 or 3", "{{ticker}}: earnings gap intact at a reaction size where the 14-stock study found a hold edge. Open the chart for this stock's own record and the levels. Context, not a signal.")
 alertcondition(inWin and not pcHit, "Screener: earnings gap intact (reaction day 0-20)", "{{ticker}}: within 20 trading days of an earnings reaction and the pre-earnings close has not been touched. Open the chart for this stock's hold history. Context, not a signal.")
-alertcondition(inWin and not pcHit and not na(cushion) and cushion < 2, "Screener: testing the pre-earnings close (cushion under 2%)", "{{ticker}}: price is within 2% of its pre-earnings close with the gap still intact. This is the level that decides whether the earnings move holds. Review positions that rely on it.")
-alertcondition(not na(daysNext) and daysNext <= 10, "Screener: reports within 10 days", "{{ticker}} reports earnings within 10 calendar days. Open the chart: the history table shows its past reaction sizes and whether the gap held.")
+alertcondition(inWin and not pcHit and not na(cushATR) and cushATR < 1, "Screener: testing the pre-earnings close (cushion under 1 ATR)", "{{ticker}}: price is within one average daily range of its pre-earnings close with the gap still intact. This is the level that decides whether the earnings move holds. Review positions that rely on it.")
+alertcondition(not na(daysNext) and daysNext >= 0 and daysNext <= 10, "Screener: reports within 10 days", "{{ticker}} reports earnings within about 10 calendar days (estimated if no date is published). Open the chart: the history table shows its past reaction sizes and whether the gap held.")
