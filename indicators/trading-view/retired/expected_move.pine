@@ -1,0 +1,250 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Expected Move Bands  ·  v1  ·  2026-11-28
+// Daily (and optional weekly) expected-move bands implied by the volatility index, drawn from the
+// prior regular-session close. For 0-5 DTE strike distance: how far is "far enough".
+// Research: Notion > "ES Lead-Lag & Reversal Studies" > Study 6 (SPX + VIX, Dec 2009 - Nov 2026).
+//
+// 1x daily move = prior close x VIX / 100 / sqrt(252)   ·   1x weekly = prior Friday close x VIX / 100 x sqrt(5/252)
+// Tested (SPX, all days): closed below -1x on 9% of days, low touched it 17%; -1.5x 3.7% / 6.7%; -2x 1.4% / 2.5%.
+// VIX usually OVERSTATES the daily move (a typical day moves 0.46x), and downside breaks are more common than upside.
+// Breach rates depend strongly on the VIX/VIX3M regime (backwardation roughly doubles them): shown live.
+// ES / MES / SPX / SPY use VIX (tested). NQ uses VXN, RTY uses RVX, other symbols their own 20-day
+// realised volatility: those are NOT tested.
+// Hover the band labels and the box for explanations. Alerts: "Once per bar close".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Expected Move Bands", shorttitle="Exp Move", overlay=true, max_labels_count=50, max_lines_count=50)
+
+// ───────────────────────── Inputs ─────────────────────────
+srcMode = input.string("Auto", "Volatility source", options=["Auto", "VIX", "VIX9D", "VXN", "RVX", "Own 20-day realised"], tooltip="Auto: VIX for ES/MES/SPX/SPY/SPX options, VXN for NQ/MNQ/NDX/QQQ, RVX for RTY/M2K/IWM, otherwise the symbol's own 20-day realised volatility. Only VIX on the S&P is tested.", group="Data", display=display.none)
+r3Sym   = input.string("CBOE:VIX/CBOE:VIX3M", "VIX / VIX3M (regime for the breach rates)", group="Data", display=display.none)
+sessEM  = input.session("0930-1600", "Futures: close taken at the end of", tooltip="The anchor is the last close inside this session (16:00 New York = the SPX cash close the study used). Stocks use their own regular session.", group="Data", display=display.none)
+tzEM    = input.string("America/New_York", "Session timezone", group="Data", display=display.none)
+
+show1   = input.bool(true, "±1x daily", inline="d", group="Show on chart", display=display.none)
+show15  = input.bool(true, "±1.5x daily", inline="d", group="Show on chart", display=display.none)
+show2   = input.bool(false, "±2x daily", inline="d", group="Show on chart", display=display.none)
+showCus = input.bool(false, "Custom multiple", inline="cu", group="Show on chart", display=display.none)
+cusMul  = input.float(1.25, "", minval=0.1, step=0.05, inline="cu", group="Show on chart", display=display.none)
+showUp  = input.bool(true, "Upper bands (call side)", inline="s", group="Show on chart", display=display.none)
+showDn  = input.bool(true, "Lower bands (put side)", inline="s", group="Show on chart", display=display.none)
+showWk  = input.bool(false, "Weekly ±1x / ±1.5x (from Friday's close)", group="Show on chart", display=display.none)
+showHist= input.bool(true, "Keep past days' bands", group="Show on chart", display=display.none)
+showLbl = input.bool(true, "Price labels at the right edge", group="Show on chart", display=display.none)
+
+boxPos  = input.string("Middle right", "Status box", options=["Middle right", "Top right", "Top left", "Bottom right", "Off"], tooltip="Top right is used by Key Levels, bottom left by Trend Breaks, top center by Global Regime, bottom right by ES Bias.", group="Display", display=display.none)
+boxSize = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+colUpB  = input.color(color.new(color.green, 30), "Upper", inline="c", group="Display", display=display.none)
+colDnB  = input.color(color.new(color.red, 30), "Lower", inline="c", group="Display", display=display.none)
+colWk   = input.color(color.new(color.purple, 30), "Weekly", inline="c", group="Display", display=display.none)
+
+// ───────────────────────── Volatility source ─────────────────────────
+root = syminfo.root
+isSpx = root == "ES" or root == "MES" or root == "SPX" or root == "SPY" or root == "SPXW" or root == "XSP"
+isNdx = root == "NQ" or root == "MNQ" or root == "NDX" or root == "QQQ"
+isRut = root == "RTY" or root == "M2K" or root == "RUT" or root == "IWM"
+volSym = srcMode == "VIX" ? "CBOE:VIX" : srcMode == "VIX9D" ? "CBOE:VIX9D" : srcMode == "VXN" ? "CBOE:VXN" : srcMode == "RVX" ? "CBOE:RVX" : srcMode == "Own 20-day realised" ? "" : isSpx ? "CBOE:VIX" : isNdx ? "CBOE:VXN" : isRut ? "CBOE:RVX" : ""
+useOwn = volSym == ""
+srcName = useOwn ? "own 20-day realised vol" : str.replace(volSym, "CBOE:", "")
+tested = volSym == "CBOE:VIX" and isSpx
+
+// Latest COMPLETED daily close of a symbol (same method as ES Bias / Vol Regime: no lookahead).
+isDaily = timeframe.isdaily
+LA = barmerge.lookahead_on
+useC(t) => not na(t) and (t <= time_close or (barstate.islast and timenow >= t))
+hvCalc() =>
+    r = math.log(close / close[1])
+    [ta.stdev(r, 20) * math.sqrt(252) * 100, time_close]
+hvPrv() =>
+    [a, b] = hvCalc()
+    [a[1], b[1]]
+vSym = useOwn ? syminfo.tickerid : volSym
+[vC, vCt]   = request.security(vSym, "D", [close, time_close], lookahead=LA)
+[vP, vPt]   = request.security(vSym, "D", [close[1], time_close[1]], lookahead=LA)
+[hvC, hvCt] = request.security(syminfo.tickerid, "D", hvCalc(), lookahead=LA)
+[hvP, hvPt] = request.security(syminfo.tickerid, "D", hvPrv(), lookahead=LA)
+[rC, rCt]   = request.security(r3Sym, "D", [close, time_close], lookahead=LA)
+[rP, rPt]   = request.security(r3Sym, "D", [close[1], time_close[1]], lookahead=LA)
+// Daily charts: read through 60-minute bars so an ES daily bar (starts 18:00 the evening before) gets that day's close
+vN  = request.security(vSym, "60", request.security(vSym, "D", close, lookahead=LA))
+hvN = request.security(syminfo.tickerid, "60", request.security(syminfo.tickerid, "D", ta.stdev(math.log(close / close[1]), 20) * math.sqrt(252) * 100, lookahead=LA))
+rN  = request.security(r3Sym, "60", request.security(r3Sym, "D", close, lookahead=LA))
+
+volNow = useOwn ? (useC(hvCt) ? hvC : hvP) : (useC(vCt) ? vC : vP)
+ratNow = useC(rCt) ? rC : rP
+volDay = useOwn ? hvN : vN
+
+// ───────────────────────── Anchor: prior regular-session close ─────────────────────────
+isFut = syminfo.type == "futures"
+inS   = timeframe.isintraday ? (isFut ? not na(time(timeframe.period, sessEM, tzEM)) : session.ismarket) : true
+var float anchor  = na
+var float vol     = na
+var float ratio   = na
+var int   aTime   = na
+var float wAnchor = na
+var float wVol    = na
+var float lastSessClose = na
+newDayBands = false
+if timeframe.isintraday
+    if inS
+        lastSessClose := close
+    // the bar after the session ends: freeze the session close as the new anchor
+    if not inS and inS[1] and not na(lastSessClose)
+        anchor := lastSessClose
+        aTime  := time
+        newDayBands := true
+    // Market closed with no newer bar (weekend, holiday, early close such as the day after Thanksgiving):
+    // the last regular-session close becomes the anchor.
+    if barstate.islast and not na(lastSessClose) and lastSessClose != anchor and timenow - time_close > 30 * 60000
+        anchor := lastSessClose
+        aTime  := time
+    vol   := volNow      // completed daily vol (updates once the index's close is final, ~16:15)
+    ratio := ratNow
+else
+    anchor := close[1]
+    vol    := volDay[1]
+    ratio  := rN[1]
+    aTime  := time
+    newDayBands := true
+// Weekly anchor: the last daily anchor of the previous week
+if timeframe.change("W") and not na(anchor)
+    wAnchor := anchor
+    wVol    := vol
+
+em1 = na(anchor) or na(vol) ? na : anchor * vol / 100 / math.sqrt(252)
+emW = na(wAnchor) or na(wVol) ? na : wAnchor * wVol / 100 * math.sqrt(5.0 / 252)
+regime = na(ratio) ? "all" : ratio >= 1 ? "backwardation" : ratio < 0.85 ? "calm" : "normal"
+
+// ───────────────────────── Tested breach rates (Study 6, SPX close-to-close, 2009-2026) ─────────────────────────
+// returns [closed below, low touched, closed above, high touched] in % of days (weeks), by VIX/VIX3M regime at the prior close
+dStat(float k, string rg) =>
+    if k == 1.0
+        switch rg
+            "calm"          => [6.2, 12.5, 4.7, 8.0]
+            "normal"        => [9.5, 17.3, 10.6, 16.3]
+            "backwardation" => [16.4, 25.8, 17.6, 28.2]
+            => [9.1, 16.6, 9.4, 14.8]
+    else if k == 1.5
+        switch rg
+            "calm"          => [1.5, 4.0, 0.7, 1.3]
+            "normal"        => [4.1, 7.1, 1.9, 3.3]
+            "backwardation" => [8.8, 14.5, 7.3, 9.1]
+            => [3.7, 6.7, 2.0, 3.2]
+    else if k == 2.0
+        switch rg
+            "calm"          => [0.6, 1.0, 0.0, 0.1]
+            "normal"        => [1.4, 2.5, 0.3, 0.4]
+            "backwardation" => [4.8, 8.2, 1.8, 2.4]
+            => [1.4, 2.5, 0.3, 0.4]
+    else
+        [float(na), float(na), float(na), float(na)]
+wStat(float k, string rg) =>
+    if k == 1.0
+        switch rg
+            "calm"          => [7.3, 15.6, 4.6, 6.6]
+            "normal"        => [8.6, 18.6, 10.9, 16.5]
+            "backwardation" => [7.9, 19.0, 19.0, 28.6]
+            => [8.1, 17.6, 9.4, 14.0]
+    else if k == 1.5
+        switch rg
+            "calm"          => [2.6, 3.6, 1.0, 2.0]
+            "normal"        => [3.3, 6.7, 2.1, 2.1]
+            "backwardation" => [4.8, 11.1, 1.6, 3.2]
+            => [3.2, 6.0, 1.7, 2.1]
+    else
+        [float(na), float(na), float(na), float(na)]
+stat(float k, string rg, bool weekly) =>
+    [a, b, c, d] = dStat(k, rg)
+    [wa, wb, wc, wd] = wStat(k, rg)
+    [weekly ? wa : a, weekly ? wb : b, weekly ? wc : c, weekly ? wd : d]
+pct(float x) => na(x) ? "n/a" : str.tostring(x, "#.#") + "%"
+rgWord(string rg) => rg == "backwardation" ? "backwardation (VIX >= VIX3M)" : rg == "calm" ? "calm curve (VIX/VIX3M < 0.85)" : rg == "normal" ? "normal curve" : "all regimes"
+bandTip(float k, bool up, bool weekly) =>
+    [a, b, c, d] = stat(k, regime, weekly)
+    [a0, b0, c0, d0] = stat(k, "all", weekly)
+    side = up ? "+" : "-"
+    lvl = (weekly ? "WEEKLY " : "DAILY ") + side + str.tostring(k) + "x expected move"
+    st = na(a) ? "No tested breach rate for this multiple." : up ? ("Study 6, " + rgWord(regime) + ": SPX closed above it on " + pct(c) + " of " + (weekly ? "weeks" : "days") + ", high touched it " + pct(d) + " (all regimes: " + pct(c0) + " / " + pct(d0) + ").") : ("Study 6, " + rgWord(regime) + ": SPX closed below it on " + pct(a) + " of " + (weekly ? "weeks" : "days") + ", low touched it " + pct(b) + " (all regimes: " + pct(a0) + " / " + pct(b0) + ").")
+    nx = up ? "Call side: short calls / call spreads beyond this line were breached at the rates above. Upside breaks are rarer than downside." : "Put side: a short put strike beyond this line was breached at the rates above. 'Touched' matters if you manage intraday; 'closed below' matters if you hold to expiry."
+    lvl + "\n" + st + "\nNext: " + nx + (tested ? "" : "\nUNTESTED source (" + srcName + "): the rates are from SPX + VIX and may not apply.")
+
+// ───────────────────────── Drawing ─────────────────────────
+brk = newDayBands and timeframe.isintraday   // break the step line when a new day's bands start
+pl(float k, bool up, bool on) =>
+    v = on and not na(em1) ? anchor + (up ? 1 : -1) * k * em1 : na
+    (showHist or time >= aTime) ? v : na
+u1  = pl(1.0, true, show1 and showUp)
+d1  = pl(1.0, false, show1 and showDn)
+u15 = pl(1.5, true, show15 and showUp)
+d15 = pl(1.5, false, show15 and showDn)
+u2  = pl(2.0, true, show2 and showUp)
+d2  = pl(2.0, false, show2 and showDn)
+uc  = pl(cusMul, true, showCus and showUp)
+dc  = pl(cusMul, false, showCus and showDn)
+wu1 = showWk and showUp and not na(emW) ? wAnchor + emW : na
+wd1 = showWk and showDn and not na(emW) ? wAnchor - emW : na
+wu15 = showWk and showUp and not na(emW) ? wAnchor + 1.5 * emW : na
+wd15 = showWk and showDn and not na(emW) ? wAnchor - 1.5 * emW : na
+plot(brk ? na : anchor, "Anchor (prior close)", color.new(color.gray, 50), 1, plot.style_linebr)
+plot(brk ? na : u1, "+1x", colUpB, 1, plot.style_linebr)
+plot(brk ? na : d1, "-1x", colDnB, 1, plot.style_linebr)
+plot(brk ? na : u15, "+1.5x", colUpB, 2, plot.style_linebr)
+plot(brk ? na : d15, "-1.5x", colDnB, 2, plot.style_linebr)
+plot(brk ? na : u2, "+2x", colUpB, 1, plot.style_linebr)
+plot(brk ? na : d2, "-2x", colDnB, 1, plot.style_linebr)
+plot(brk ? na : uc, "+custom", color.new(colUpB, 50), 1, plot.style_linebr)
+plot(brk ? na : dc, "-custom", color.new(colDnB, 50), 1, plot.style_linebr)
+wbrk = timeframe.change("W")
+plot(wbrk ? na : wu1, "Weekly +1x", colWk, 1, plot.style_linebr)
+plot(wbrk ? na : wd1, "Weekly -1x", colWk, 1, plot.style_linebr)
+plot(wbrk ? na : wu15, "Weekly +1.5x", colWk, 2, plot.style_linebr)
+plot(wbrk ? na : wd15, "Weekly -1.5x", colWk, 2, plot.style_linebr)
+
+var label[] lbls = array.new<label>()
+mk(float y, string txt, color c, string tip) =>
+    if not na(y)
+        lbls.push(label.new(bar_index + 2, y, txt, style=label.style_label_left, color=color.new(c, 80), textcolor=c, size=size.small, tooltip=tip))
+f(float y) => str.tostring(y, format.mintick)
+if barstate.islast and showLbl
+    for l in lbls
+        l.delete()
+    lbls.clear()
+    mk(u1, "+1x " + f(u1), colUpB, bandTip(1.0, true, false))
+    mk(d1, "-1x " + f(d1), colDnB, bandTip(1.0, false, false))
+    mk(u15, "+1.5x " + f(u15), colUpB, bandTip(1.5, true, false))
+    mk(d15, "-1.5x " + f(d15), colDnB, bandTip(1.5, false, false))
+    mk(u2, "+2x " + f(u2), colUpB, bandTip(2.0, true, false))
+    mk(d2, "-2x " + f(d2), colDnB, bandTip(2.0, false, false))
+    mk(uc, "+" + str.tostring(cusMul) + "x " + f(uc), colUpB, bandTip(cusMul, true, false))
+    mk(dc, "-" + str.tostring(cusMul) + "x " + f(dc), colDnB, bandTip(cusMul, false, false))
+    mk(wu1, "W +1x " + f(wu1), colWk, bandTip(1.0, true, true))
+    mk(wd1, "W -1x " + f(wd1), colWk, bandTip(1.0, false, true))
+    mk(wu15, "W +1.5x " + f(wu15), colWk, bandTip(1.5, true, true))
+    mk(wd15, "W -1.5x " + f(wd15), colWk, bandTip(1.5, false, true))
+
+// ───────────────────────── Status box ─────────────────────────
+var table ebox = na
+if barstate.islast and boxPos != "Off"
+    if not na(ebox)
+        ebox.delete()
+    pos = switch boxPos
+        "Top left"     => position.top_left
+        "Bottom right" => position.bottom_right
+        "Top right"    => position.top_right
+        => position.middle_right
+    tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+    ebox := table.new(pos, 1, 2, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(color.gray, 40))
+    [a1, b1, c1, e1] = dStat(1.0, regime)
+    [a15, b15, c15, e15] = dStat(1.5, regime)
+    emPct = na(vol) ? na : vol / math.sqrt(252)
+    head = "Exp move ±" + str.tostring(em1, "#") + " (" + str.tostring(emPct, "#.00") + "%) from " + str.tostring(anchor, format.mintick) + " · " + srcName + " " + str.tostring(vol, "#.0") + (tested ? "" : " · untested")
+    line2 = "Put side in " + regime + ": -1x closed below " + pct(a1) + " / touched " + pct(b1) + " · -1.5x " + pct(a15) + " / " + pct(b15)
+    tip = "EXPECTED MOVE: 1x = prior regular-session close x " + srcName + " / 100 / sqrt(252) = ±" + str.tostring(em1, "#.0") + " points.\nRegime now: " + rgWord(regime) + (na(ratio) ? "" : " (VIX/VIX3M " + str.tostring(ratio, "#.000") + ")") + ".\nStudy 6 (SPX, 2009-2026), this regime: -1x closed below " + pct(a1) + " of days, low touched " + pct(b1) + "; +1x closed above " + pct(c1) + ", touched " + pct(e1) + ". -1.5x: " + pct(a15) + " / " + pct(b15) + ".\nVIX usually overstates the day's move (median day = 0.46x), and downside breaks outnumber upside ones.\nNext: pick short strikes by the breach rate you can live with; widen to 1.5x+ in backwardation or when Vol Regime says HIGH & RISING." + (tested ? "" : "\nUNTESTED: " + srcName + " on " + syminfo.ticker + "; the rates are from SPX + VIX.")
+    ebox.cell(0, 0, head, text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip=tip)
+    ebox.cell(0, 1, line2, text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip=tip)
+
+// ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
+alertcondition(ta.crossunder(low, d1), "Touched -1x", "{{ticker}} touched its -1x daily expected move ({{close}}). Historically ~17% of days touch it, ~9% close below. Check short puts near this level.")
+alertcondition(ta.crossunder(low, d15), "Touched -1.5x", "{{ticker}} touched its -1.5x daily expected move ({{close}}). Only ~7% of days touch it (more in backwardation). Defend or close short puts near here.")
+alertcondition(ta.crossover(high, u1), "Touched +1x", "{{ticker}} touched its +1x daily expected move ({{close}}). Historically ~15% of days touch it, ~9% close above.")
+alertcondition(ta.crossover(high, u15), "Touched +1.5x", "{{ticker}} touched its +1.5x daily expected move ({{close}}). Only ~3% of days touch it. Check short calls near this level.")

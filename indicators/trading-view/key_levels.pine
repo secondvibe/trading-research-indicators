@@ -1,0 +1,726 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Key Levels & S/R Zones  ·  v9.3  ·  2026-11-29 (prior week / month / quarter selector; range width and position rows in the table)
+// Where price is likely to react, on any symbol, 2m to 1D.
+// Guide: Notion > "TradingView Indicators — User Guide"
+//
+// Legend
+//   PDH / PDL / PDC  prior session high / low / close (daily chart: prior day)
+//   ONH / ONL        overnight high / low          ORH / ORL  opening range 9:30-10:00 ET
+//   VWAP             session VWAP (orange)         AVWAP      anchored VWAP (blue, week start)
+//   Shaded band      swing S/R zone; label "Zone 3x" = three swing points cluster there (more = stronger)
+//   ALERT            your custom level (strike / stop), yellow line
+//   Gray lines       round numbers (e.g. every 50 pts on ES)
+//   20DH / 20DL      20-day high / low (trend range, magenta)   PWH / PWL  prior week high / low (lavender)
+//   PMH / PML, PQH / PQL   prior month / quarter high / low (optional: Higher-timeframe levels setting)
+//   Range rows (table)     width of each range in % and where price sits in it (0% = at the low, 100% = at the high)
+//   IBH / IBL, P / R1 / S1   initial balance and floor pivots (optional, off by default)
+//   Study 9 (18 mo ES): the 20-day high was the strongest BREAK level found (-4.4 pts vs random, t -3.7);
+//   pivot R1 also tended to break; prior week, IB, P / S1, volume profile and ADR levels had no edge.
+//   Hover any right-edge label or table name for an explanation.
+//   Study 8 (18 mo ES, 390 sessions): first touches of PDH, PDL, VWAP, VWAP +1/+2sd and round
+//   numbers tended to CONTINUE through vs random levels; no level showed a bounce edge.
+//   ON/OR/PDC and VWAP -1/-2sd: no edge either way. Rejection bars added nothing.
+//   Table            nearest levels above / below price; ► = current price, right column = distance
+// Alerts: use "Once per bar close".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Key Levels & S/R Zones", shorttitle="Key Levels", overlay=true, max_lines_count=50, max_labels_count=100)
+
+// ───────────────────────── Inputs ─────────────────────────
+sessMode = input.string("Auto", "Session source", options=["Auto", "Symbol regular session", "Custom"], tooltip="Auto: futures use the custom session below (US cash hours), everything else uses the symbol's own regular session.", group="Sessions", display=display.none)
+tz       = input.string("America/New_York", "Custom session timezone", group="Sessions", display=display.none)
+rthSess  = input.session("0930-1600", "Custom session", group="Sessions", display=display.none)
+orSess   = input.session("0930-1000", "Opening range", group="Sessions", display=display.none)
+ibSess   = input.session("0930-1030", "Initial balance (first hour)", group="Sessions", display=display.none)
+holCheck = input.bool(true, "Skip cash-market holidays (futures)", tooltip="On days the cash market is closed (Thanksgiving, July 4 ...), futures still trade a short session. That session is treated as overnight, so the next day's PDH / PDL / PDC come from the last real cash session.", group="Sessions", display=display.none)
+holSym   = input.symbol("SP:SPX", "Cash-market calendar symbol", group="Sessions", display=display.none)
+exactTf  = input.string("5", "Exact levels from (minutes)", options=["1", "5"], tooltip="On charts above this timeframe, session levels (PDH/PDL/PDC, ONH/ONL, OR, VWAP) are computed from these bars so they match the open exactly. 1m is most exact but has less history.", group="Sessions", display=display.none)
+
+showPrior = input.bool(true,  "Prior session high / low / close", group="Session levels", display=display.none)
+showON    = input.bool(true,  "Overnight high / low",         group="Session levels", display=display.none)
+showOR    = input.bool(true,  "Opening range high / low",     group="Session levels", display=display.none)
+showVWAP  = input.bool(true,  "Session VWAP",                     group="Session levels", display=display.none)
+showBands = input.bool(false, "Session VWAP bands (±1σ / ±2σ)", group="Session levels", display=display.none)
+showAVWAP = input.bool(true,  "Anchored VWAP",                group="Session levels", display=display.none)
+avwapMode = input.string("Week", "Anchored VWAP start", options=["Day", "Week", "Month", "Quarter", "Custom"], tooltip="Where the anchored VWAP restarts. Day = the futures/symbol day change; Custom = the time below.", group="Session levels", display=display.none)
+avwapAnchor = input.time(timestamp("20 Nov 2026 16:00 -0500"), "Custom anchor time", group="Session levels", display=display.none)
+
+show20     = input.bool(true, "20-day high / low (trend range)", group="Trend levels", tooltip="Highest high / lowest low of the last 20 regular sessions. Study 9: the 20-day high was the strongest break-through level on ES.", display=display.none)
+htfMode    = input.string("Week", "Higher-timeframe levels", options=["None", "Week", "Week + Month", "Week + Month + Quarter"], group="Trend levels", tooltip="Prior week: regular-session high / low of the prior Mon-Fri week (Study 9: no edge either way). Prior month / quarter: calendar-bar high / low including overnight (month: too few touches to test; quarter: untested). Maps of the larger trend, not entries.", display=display.none)
+showRng    = input.bool(true, "Range rows in the table (width %, position in range)", group="Trend levels", tooltip="For the 20-day range and each higher-timeframe range: how wide it is as % of price, and where price sits in it (0% = at the low, 100% = at the high; below 0 / above 100 = outside the range). Context, untested.", display=display.none)
+showPW     = htfMode != "None"
+showPM     = htfMode == "Week + Month" or htfMode == "Week + Month + Quarter"
+showPQ     = htfMode == "Week + Month + Quarter"
+farPct     = input.float(1.5, "Draw trend levels within % of price", minval=0.1, step=0.1, group="Trend levels", tooltip="Farther levels are listed in the table but not drawn, so candles are not squashed.", display=display.none)
+showIB     = input.bool(false, "Initial balance high / low (optional)", group="Optional levels", tooltip="High / low of the first hour (session setting). Drawn once the hour is complete. Study 9: no edge.", display=display.none)
+showPiv    = input.bool(false, "Floor pivots P / R1 / S1 (optional)", group="Optional levels", tooltip="From the prior session high, low and close. Study 9: R1 tended to break (t -2.2); P and S1 no edge.", display=display.none)
+showRound  = input.bool(true, "Round numbers", group="Round numbers", display=display.none)
+roundStepIn = input.float(0.0, "Step (0 = auto)", minval=0, group="Round numbers", display=display.none)
+roundCount = input.int(4, "Lines above / below price", minval=1, maxval=4, group="Round numbers", display=display.none)
+
+showZones  = input.bool(true, "Swing S/R zones", group="Swing zones", display=display.none)
+htfIn      = input.timeframe("", "Swing timeframe (blank = auto)", tooltip="Auto: <15m chart -> 1h, <1h -> 4h, <1D -> D, D+ -> W", group="Swing zones", display=display.none)
+pivLen     = input.int(5, "Pivot strength (bars each side)", minval=1, group="Swing zones", display=display.none)
+zoneMult   = input.float(0.25, "Zone half-width (x swing-timeframe ATR)", minval=0.05, step=0.05, group="Swing zones", display=display.none)
+minTouches = input.int(2, "Min touches to show", minval=1, group="Swing zones", display=display.none)
+maxZones   = input.int(4, "Max zones (nearest to price)", minval=1, maxval=6, group="Swing zones", display=display.none)
+maxPivots  = input.int(300, "Pivots remembered", minval=10, maxval=2000, group="Swing zones", display=display.none)
+
+plotRange  = input.float(6, "Plot zones / round numbers within (x ATR of price)", minval=1, step=1, tooltip="Plotted levels count toward the chart's auto-scale. Far-away zones and round numbers are left off the chart (still listed in the table) so candles aren't squashed.", group="Display", display=display.none)
+histHours  = input.int(0, "Show lines for last N hours (0 = auto)", minval=0, maxval=20000, group="Display", display=display.none)
+lblOffset  = input.int(6, "Label offset (bars right of price)", minval=1, maxval=50, group="Display", display=display.none)
+lblMode    = input.string("Merged", "Right-edge labels", options=["Merged", "All", "Hidden"], tooltip="Merged: levels within the merge distance share one label, e.g. ONL · PDC · PDL.", group="Display", display=display.none)
+mergeAtr   = input.float(0.5, "Merge distance (x ATR)", minval=0, step=0.1, group="Display", display=display.none)
+showTable  = input.bool(true, "Show levels table", group="Display", display=display.none)
+tblPos     = input.string("Top right", "Table position", options=["Top right", "Bottom right", "Top left", "Bottom left", "Middle left", "Middle right"], group="Display", display=display.none)
+tblSize    = input.string("Small", "Table text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+tblRows    = input.int(3, "Levels shown above / below price", minval=1, maxval=10, group="Display", display=display.none)
+shortNames = input.bool(true, "Short names (PDH, ONL ...)", group="Display", display=display.none)
+distMode   = input.string("Points", "Distance shown as", options=["Points", "Percent", "Both"], group="Display", display=display.none)
+
+atrLen     = input.int(14, "ATR length (zone width, merge distance, plot range)", minval=2, maxval=100, group="Display", display=display.none)
+
+stopLvl    = input.float(0.0, "Custom alert level (0 = off)", group="Alerts", display=display.none)
+
+// Level colours are fixed: colour settings on plotted lines count against TradingView's 64-plot limit.
+colPdh   = color.red
+colPdl   = color.green
+colPdc   = color.gray
+colOn    = color.purple
+colOr    = color.teal
+colVw    = color.orange
+colAv    = color.new(color.blue, 40)
+colRnd   = color.new(color.gray, 35)
+colAlert = color.yellow
+wPrior   = input.int(2, "Line width: prior session and VWAP", minval=1, maxval=4, group="Display", display=display.none)
+wOther   = input.int(1, "Line width: other levels", minval=1, maxval=4, group="Display", display=display.none)
+
+// ───────────────────────── Timeframe handling (2m ... 1D+) ─────────────────────────
+tfSec   = timeframe.in_seconds()
+isIntra = timeframe.isintraday
+autoHtf = tfSec < 900 ? "60" : tfSec < 3600 ? "240" : tfSec < 86400 ? "D" : "W"
+htf     = htfIn == "" or timeframe.in_seconds(htfIn) <= tfSec ? autoHtf : htfIn
+hrs     = histHours > 0 ? histHours : math.max(24, tfSec * 120 / 3600)
+
+// ───────────────────────── Session tracking ─────────────────────────
+// v8 fixes:
+//  · Charts above 5m compute session levels from 5-minute bars, so a 1h chart gets the exact 9:30 open,
+//    opening range and VWAP (1h bars start at 9:00, which used to drop the first 30 minutes).
+//  · Futures cash-market holidays are treated as overnight (see "Skip cash-market holidays").
+useCustom = sessMode == "Custom" or (sessMode == "Auto" and syminfo.type == "futures")
+
+sessCalc(string tf) =>
+    inSess  = useCustom ? not na(time(tf, rthSess, tz)) : session.ismarket
+    cashT   = request.security(holSym, "D", time, lookahead=barmerge.lookahead_on)
+    cashDay = not (useCustom and holCheck) or (not na(cashT) and dayofmonth(cashT, tz) == dayofmonth(time, tz) and month(cashT, tz) == month(time, tz))
+    inR     = inSess and cashDay
+    inO     = inR and not na(time(tf, orSess, tz))
+    inI     = inR and not na(time(tf, ibSess, tz))
+    rStart  = inR and not inR[1]
+    rEnd    = not inR and inR[1]
+    var float curH   = na
+    var float curL   = na
+    var float curC   = na
+    var float pH     = na
+    var float pL     = na
+    var float pC     = na
+    var float oH     = na
+    var float oL     = na
+    var float curONH = na
+    var float curONL = na
+    var float orHi   = na
+    var float orLo   = na
+    var float ibHi   = na
+    var float ibLo   = na
+    if inR
+        if rStart
+            if not na(curH)
+                pH := curH
+                pL := curL
+                pC := curC
+            oH := curONH
+            oL := curONL
+            curONH := na
+            curONL := na
+            curH := high
+            curL := low
+            orHi := na
+            orLo := na
+            ibHi := na
+            ibLo := na
+        else
+            curH := na(curH) ? high : math.max(curH, high)
+            curL := na(curL) ? low  : math.min(curL, low)
+        curC := close
+        if inO
+            orHi := na(orHi) ? high : math.max(orHi, high)
+            orLo := na(orLo) ? low  : math.min(orLo, low)
+        if inI
+            ibHi := na(ibHi) ? high : math.max(ibHi, high)
+            ibLo := na(ibLo) ? low  : math.min(ibLo, low)
+    else
+        if rEnd
+            pH := curH
+            pL := curL
+            pC := curC
+            curH := na
+            curL := na
+            curONH := high
+            curONL := low
+        else
+            curONH := na(curONH) ? high : math.max(curONH, high)
+            curONL := na(curONL) ? low  : math.min(curONL, low)
+    [vw, u1, d1] = ta.vwap(hlc3, rStart, 1.0)
+    [vx, u2, d2] = ta.vwap(hlc3, rStart, 2.0)
+    // Overnight levels: live while overnight is in progress, frozen during RTH
+    [pH, pL, pC, inR ? oH : curONH, inR ? oL : curONL, orHi, orLo, inR, rStart, vw, u1, d1, u2, d2, ibHi, ibLo, inR and not inI]
+
+[aPdh, aPdl, aPdc, aOnh, aOnl, aOrh, aOrl, aIn, aSt, aVw, aU1, aD1, aU2, aD2, aIbh, aIbl, aIbd] = sessCalc(timeframe.period)
+[bPdh, bPdl, bPdc, bOnh, bOnl, bOrh, bOrl, bIn, bSt, bVw, bU1, bD1, bU2, bD2, bIbh, bIbl, bIbd] = request.security(syminfo.tickerid, exactTf, sessCalc(exactTf))
+fine = isIntra and tfSec > timeframe.in_seconds(exactTf)   // above the exact-level timeframe: use its calculation (last bar inside this chart bar)
+pdh     = fine ? bPdh : aPdh
+pdl     = fine ? bPdl : aPdl
+pdc     = fine ? bPdc : aPdc
+onHigh  = fine ? bOnh : aOnh
+onLow   = fine ? bOnl : aOnl
+orH     = fine ? bOrh : aOrh
+orL     = fine ? bOrl : aOrl
+inRTH   = fine ? bIn  : aIn
+ibH     = fine ? bIbh : aIbh
+ibL     = fine ? bIbl : aIbl
+ibDone  = fine ? bIbd : aIbd
+rthVwap = fine ? bVw  : aVw
+vb1u    = fine ? bU1  : aU1
+vb1d    = fine ? bD1  : aD1
+vb2u    = fine ? bU2  : aU2
+vb2d    = fine ? bD2  : aD2
+
+// Daily and higher charts: "prior" = previous bar (prior day / week)
+if not isIntra
+    pdh := high[1]
+    pdl := low[1]
+    pdc := close[1]
+
+// Break plotted lines where the level changes, so days don't connect
+brk(float v) => v != v[1] ? na : v
+
+pdhP = brk(pdh)
+pdlP = brk(pdl)
+pdcP = brk(pdc)
+onhP = brk(onHigh)
+onlP = brk(onLow)
+orhP = brk(orH)
+orlP = brk(orL)
+
+recent  = time >= last_bar_time - hrs * 3600000   // v8: was the wall clock, so lines vanished on weekends
+showIt  = isIntra and recent
+showON2 = showON and isIntra
+showOR2 = showOR and isIntra
+showVW2 = showVWAP and isIntra
+
+// ───────────────────────── Trend levels (Study 9) ─────────────────────────
+// 20-day and prior-week high / low from completed regular sessions (intraday), or from daily / weekly bars (daily+ charts).
+var float[] sessHs = array.new<float>()
+var float[] sessLs = array.new<float>()
+var float wkAccH = na
+var float wkAccL = na
+var float pwH    = na
+var float pwL    = na
+var int   lastWk = na
+dayKey(int t) => math.floor(timestamp(tz, year(t, tz), month(t, tz), dayofmonth(t, tz)) / 86400000)
+wkKey(int t) => math.floor((dayKey(t) + 3) / 7)   // Monday-based week number
+newSess = inRTH and not inRTH[1]
+if isIntra and newSess and not na(pdh)
+    sessHs.push(pdh)
+    sessLs.push(pdl)
+    if sessHs.size() > 20
+        sessHs.shift()
+        sessLs.shift()
+    thisWk = wkKey(time)
+    if not na(lastWk)
+        wkAccH := na(wkAccH) ? pdh : math.max(wkAccH, pdh)
+        wkAccL := na(wkAccL) ? pdl : math.min(wkAccL, pdl)
+        if thisWk != lastWk
+            pwH := wkAccH
+            pwL := wkAccL
+            wkAccH := na
+            wkAccL := na
+    lastWk := thisWk
+[wH1, wL1] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+hi20 = isIntra ? (sessHs.size() >= 20 ? sessHs.max() : na) : ta.highest(high, 20)[1]
+lo20 = isIntra ? (sessLs.size() >= 20 ? sessLs.min() : na) : ta.lowest(low, 20)[1]
+pwhV = isIntra ? pwH : wH1
+pwlV = isIntra ? pwL : wL1
+[pmhV, pmlV] = request.security(syminfo.tickerid, "M", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pqhV, pqlV] = request.security(syminfo.tickerid, "3M", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+colPm  = color.new(#9575cd, 0)
+colPq  = color.new(#7e57c2, 0)
+pivP  = (pdh + pdl + pdc) / 3
+pivR1 = 2 * pivP - pdl
+pivS1 = 2 * pivP - pdh
+nearP(float v) => not na(v) and math.abs(v - close) <= close * farPct / 100
+colT20 = color.fuchsia
+colPw  = color.new(#b39ddb, 0)
+colIb  = color.new(color.teal, 45)
+colPv  = color.new(color.silver, 30)
+// Drawn as lines on the last bar (not plots: TradingView allows 64 plots per script)
+var line[] tLines = array.new<line>()
+var label[] rLabels = array.new<label>()
+tLine(float v, color c, int w, string st) =>
+    line.new(bar_index - 150, v, bar_index + lblOffset, v, color=c, width=w, style=st)
+if barstate.islast
+    for l in tLines
+        l.delete()
+    tLines.clear()
+    if show20 and nearP(hi20)
+        tLines.push(tLine(hi20, colT20, wPrior, line.style_solid))
+    if show20 and nearP(lo20)
+        tLines.push(tLine(lo20, colT20, wPrior, line.style_solid))
+    if showPW and nearP(pwhV)
+        tLines.push(tLine(pwhV, colPw, wOther, line.style_dashed))
+    if showPW and nearP(pwlV)
+        tLines.push(tLine(pwlV, colPw, wOther, line.style_dashed))
+    if showPM and nearP(pmhV)
+        tLines.push(tLine(pmhV, colPm, wOther, line.style_dashed))
+    if showPM and nearP(pmlV)
+        tLines.push(tLine(pmlV, colPm, wOther, line.style_dashed))
+    if showPQ and nearP(pqhV)
+        tLines.push(tLine(pqhV, colPq, wPrior, line.style_dashed))
+    if showPQ and nearP(pqlV)
+        tLines.push(tLine(pqlV, colPq, wPrior, line.style_dashed))
+    if showIB and isIntra and inRTH and ibDone
+        tLines.push(tLine(ibH, colIb, wOther, line.style_dotted))
+        tLines.push(tLine(ibL, colIb, wOther, line.style_dotted))
+    if showPiv and nearP(pivP)
+        tLines.push(tLine(pivP, colPv, wOther, line.style_dotted))
+    if showPiv and nearP(pivR1)
+        tLines.push(tLine(pivR1, colPv, wOther, line.style_dotted))
+    if showPiv and nearP(pivS1)
+        tLines.push(tLine(pivS1, colPv, wOther, line.style_dotted))
+
+plot(showIt and showPrior ? pdhP : na, "Prior session high",  colPdh, wPrior, plot.style_linebr, display=display.pane)
+plot(showIt and showPrior ? pdlP : na, "Prior session low",   colPdl, wPrior, plot.style_linebr, display=display.pane)
+plot(showIt and showPrior ? pdcP : na, "Prior session close", colPdc, wOther, plot.style_linebr, display=display.pane)
+plot(showIt and showON2   ? onhP : na, "Overnight high",  colOn, wOther, plot.style_linebr, display=display.pane)
+plot(showIt and showON2   ? onlP : na, "Overnight low",   colOn, wOther, plot.style_linebr, display=display.pane)
+plot(showIt and showOR2 and inRTH ? orhP : na, "OR high",  colOr, wOther, plot.style_linebr, display=display.pane)
+plot(showIt and showOR2 and inRTH ? orlP : na, "OR low",   colOr, wOther, plot.style_linebr, display=display.pane)
+
+// ───────────────────────── VWAPs ─────────────────────────
+bandsOn = showIt and showVW2 and showBands and inRTH
+plot(bandsOn ? vb1u : na, "VWAP +1σ", color.new(colVw, 55), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb1d : na, "VWAP -1σ", color.new(colVw, 55), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb2u : na, "VWAP +2σ", color.new(colVw, 75), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb2d : na, "VWAP -2σ", color.new(colVw, 75), 1, plot.style_linebr, display=display.pane)
+plot(showIt and showVW2 and inRTH ? rthVwap : na, "Session VWAP", colVw, wPrior, plot.style_linebr, display=display.pane)
+
+var float apv = 0.0
+var float av  = 0.0
+anchorHit = avwapMode == "Day" ? timeframe.change("D") : avwapMode == "Week" ? timeframe.change("W") : avwapMode == "Month" ? timeframe.change("M") : avwapMode == "Quarter" ? timeframe.change("3M") : (time >= avwapAnchor and time[1] < avwapAnchor)
+afterAnchor = avwapMode != "Custom" or time >= avwapAnchor
+if anchorHit
+    apv := 0.0
+    av  := 0.0
+if afterAnchor
+    apv += hlc3 * volume
+    av  += volume
+avwap = afterAnchor and av > 0 ? apv / av : na
+plot(showAVWAP and recent ? avwap : na, "Anchored VWAP", colAv, wOther, display=display.pane)
+
+// ───────────────────────── Swing pivots from higher timeframe ─────────────────────────
+// [1] + lookahead_on = only completed HTF bars, no repainting
+[phH, plH, htfAtr] = request.security(syminfo.tickerid, htf, [ta.pivothigh(high, pivLen, pivLen)[1], ta.pivotlow(low, pivLen, pivLen)[1], ta.atr(atrLen)[1]], lookahead=barmerge.lookahead_on)
+zoneW = math.max(nz(htfAtr) * zoneMult, syminfo.mintick)
+// Auto round-number step sized to price: 7,265 -> 50, 165 -> 5, 30 -> 0.5
+roundStep = roundStepIn > 0 ? roundStepIn : 5 * math.pow(10, math.floor(math.log10(math.max(close, syminfo.mintick))) - 2)
+newHtf = timeframe.change(htf)
+
+var float[] pivs = array.new<float>()
+pivChanged = false
+if newHtf
+    if not na(phH)
+        pivs.push(phH)
+        pivChanged := true
+    if not na(plH)
+        pivs.push(plH)
+        pivChanged := true
+    while pivs.size() > maxPivots
+        pivs.shift()
+
+// Cluster pivots into zones whenever a new swing point arrives
+var float[] zMid = array.new<float>()
+var int[]   zCnt = array.new<int>()
+if showZones and pivChanged
+    zMid.clear()
+    zCnt.clear()
+    s = pivs.copy()
+    s.sort(order.ascending)
+    n = s.size()
+    float sum   = s.get(0)
+    int   cnt   = 1
+    float start = s.get(0)
+    if n > 1
+        for i = 1 to n - 1
+            v = s.get(i)
+            if v - start <= zoneW * 2
+                sum += v
+                cnt += 1
+            else
+                if cnt >= minTouches
+                    zMid.push(sum / cnt)
+                    zCnt.push(cnt)
+                sum   := v
+                cnt   := 1
+                start := v
+    if cnt >= minTouches
+        zMid.push(sum / cnt)
+        zCnt.push(cnt)
+
+// Pick the zones nearest to price on each recent bar, sorted by price, into fixed plot slots
+float z1 = na, float z2 = na, float z3 = na, float z4 = na, float z5 = na, float z6 = na
+int c1 = na, int c2 = na, int c3 = na, int c4 = na, int c5 = na, int c6 = na
+zRecent = recent and bar_index >= last_bar_index - 150   // v9.2: zones only around the current price area, not across old history
+if showZones and zRecent and zMid.size() > 0
+    tm = zMid.copy()
+    tc = zCnt.copy()
+    float[] sm = array.new<float>()
+    int[]   sc = array.new<int>()
+    while sm.size() < maxZones and tm.size() > 0
+        best = 0
+        bestD = math.abs(tm.get(0) - close)
+        if tm.size() > 1
+            for k = 1 to tm.size() - 1
+                d = math.abs(tm.get(k) - close)
+                if d < bestD
+                    bestD := d
+                    best := k
+        sm.push(tm.get(best))
+        sc.push(tc.get(best))
+        tm.remove(best)
+        tc.remove(best)
+    ix = sm.sort_indices(order.ascending)
+    m = ix.size()
+    z1 := m > 0 ? sm.get(ix.get(0)) : na, c1 := m > 0 ? sc.get(ix.get(0)) : na
+    z2 := m > 1 ? sm.get(ix.get(1)) : na, c2 := m > 1 ? sc.get(ix.get(1)) : na
+    z3 := m > 2 ? sm.get(ix.get(2)) : na, c3 := m > 2 ? sc.get(ix.get(2)) : na
+    z4 := m > 3 ? sm.get(ix.get(3)) : na, c4 := m > 3 ? sc.get(ix.get(3)) : na
+    z5 := m > 4 ? sm.get(ix.get(4)) : na, c5 := m > 4 ? sc.get(ix.get(4)) : na
+    z6 := m > 5 ? sm.get(ix.get(5)) : na, c6 := m > 5 ? sc.get(ix.get(5)) : na
+
+// Zones are drawn as plot fills (not boxes) so they never block hover tooltips of other indicators
+rngAtr = ta.atr(atrLen)
+zNear(float z) => math.abs(z - close) <= plotRange * rngAtr + zoneW
+zTop(float z) => z != z[1] or not zNear(z) ? na : z + zoneW
+zBot(float z) => z != z[1] or not zNear(z) ? na : z - zoneW
+zLine(float z) => na(z) ? na : color.new(z > close ? color.red : color.green, 60)
+zFill(float z) => na(z) ? na : color.new(z > close ? color.red : color.green, 88)
+t1p = plot(zTop(z1), "Zone 1 top", zLine(z1), 1, plot.style_linebr, display=display.pane, editable=false)
+b1p = plot(zBot(z1), "Zone 1 bottom", zLine(z1), 1, plot.style_linebr, display=display.pane, editable=false)
+t2p = plot(zTop(z2), "Zone 2 top", zLine(z2), 1, plot.style_linebr, display=display.pane, editable=false)
+b2p = plot(zBot(z2), "Zone 2 bottom", zLine(z2), 1, plot.style_linebr, display=display.pane, editable=false)
+t3p = plot(zTop(z3), "Zone 3 top", zLine(z3), 1, plot.style_linebr, display=display.pane, editable=false)
+b3p = plot(zBot(z3), "Zone 3 bottom", zLine(z3), 1, plot.style_linebr, display=display.pane, editable=false)
+t4p = plot(zTop(z4), "Zone 4 top", zLine(z4), 1, plot.style_linebr, display=display.pane, editable=false)
+b4p = plot(zBot(z4), "Zone 4 bottom", zLine(z4), 1, plot.style_linebr, display=display.pane, editable=false)
+t5p = plot(zTop(z5), "Zone 5 top", zLine(z5), 1, plot.style_linebr, display=display.pane, editable=false)
+b5p = plot(zBot(z5), "Zone 5 bottom", zLine(z5), 1, plot.style_linebr, display=display.pane, editable=false)
+t6p = plot(zTop(z6), "Zone 6 top", zLine(z6), 1, plot.style_linebr, display=display.pane, editable=false)
+b6p = plot(zBot(z6), "Zone 6 bottom", zLine(z6), 1, plot.style_linebr, display=display.pane, editable=false)
+fill(t1p, b1p, zFill(z1), "Zone 1", editable=false)
+fill(t2p, b2p, zFill(z2), "Zone 2", editable=false)
+fill(t3p, b3p, zFill(z3), "Zone 3", editable=false)
+fill(t4p, b4p, zFill(z4), "Zone 4", editable=false)
+fill(t5p, b5p, zFill(z5), "Zone 5", editable=false)
+fill(t6p, b6p, zFill(z6), "Zone 6", editable=false)
+
+// Round numbers and the custom alert level as plots too (plots never block tooltips)
+rBase = math.floor(close / roundStep) * roundStep
+rLvl(int k) =>
+    v = rBase + k * roundStep
+    v != v[1] ? na : v
+rOn(int k) => showRound and zRecent and k > -roundCount and k <= roundCount and math.abs(rBase + k * roundStep - close) <= plotRange * rngAtr
+rCol = colRnd
+if barstate.islast
+    // Round numbers: drawn only at the current price area, each with a price tag (v9.2 fix: they used to be
+    // plotted as "nth round number from price" slots, which left unlabeled grey fragments across the history)
+    for l in rLabels
+        l.delete()
+    rLabels.clear()
+    if showRound
+        for k = -roundCount + 1 to roundCount
+            rv = rBase + k * roundStep
+            if math.abs(rv - close) <= plotRange * rngAtr
+                tLines.push(tLine(rv, colRnd, 1, line.style_dotted))
+                rLabels.push(label.new(bar_index - 150, rv, str.tostring(rv, format.mintick), style=label.style_label_right, color=color.new(color.black, 100), textcolor=colRnd, size=size.tiny, tooltip="Round number (every " + str.tostring(roundStep) + "). Study 8: first touches of round numbers tended to be crossed rather than defended (t -2.1); a map, not a bounce level."))
+plot(stopLvl > 0 and zRecent ? stopLvl : na, "Custom alert level", colAlert, wPrior, plot.style_linebr, display=display.pane)
+
+// ───────────────────────── Drawing on the last bar ─────────────────────────
+var label[] lbls   = array.new<label>()
+var line[]  rlines = array.new<line>()
+
+lvlDesc(string n) =>
+    switch n
+        "PDH"   => "Prior session high. Tested (Study 8, 18 mo ES): first touches tended to push THROUGH, not bounce (30-min edge -2.9 pts vs random, t -2.4). Don't fade it blindly; a close above with follow-through favours continuation up"
+        "PDL"   => "Prior session low. Tested (Study 8, 18 mo ES): first touches tended to push THROUGH, not bounce (30-min edge -3.9 pts vs random, t -2.2). Don't buy it blindly; a close below favours continuation down"
+        "PDC"   => "Prior session close: gap-fill reference. Tested (Study 8): no bounce or break edge vs random levels"
+        "ONH"   => "Overnight high: first reference after the open. Tested (Study 8): no bounce or break edge vs random levels; context, not a signal"
+        "ONL"   => "Overnight low: first reference after the open. Tested (Study 8): no bounce or break edge vs random levels; context, not a signal"
+        "ORH"   => "Opening range high (" + orSess + " " + tz + "): context only. Tested (Study 8): no bounce or break edge vs random levels"
+        "ORL"   => "Opening range low (" + orSess + " " + tz + "): context only. Tested (Study 8): no bounce or break edge vs random levels"
+        "VWAP"  => "Session VWAP. Tested (Study 8, 18 mo ES): first touches tended to push THROUGH (30-min edge -2.5 pts vs random, t -2.8). Treat a touch as a likely cross, not a bounce point"
+        "20DH"  => "20-day high: the top of the trend's range (highest regular-session high of the last 20 sessions). Tested (Study 9, 18 mo ES): the strongest BREAK level found: first touches pushed through ~4.4 pts more than random prices after 30 min (t -3.7), only 19% held. Treat a touch as a likely breakout, not a place to fade"
+        "20DL"  => "20-day low: the bottom of the trend's range. Tested (Study 9): touched too rarely to judge (24 times in 18 months). A close below means the trend range has broken down"
+        "PWH"   => "Prior week high (regular sessions). Tested (Study 9): no edge either way, like a random price. A map of the larger trend, not an entry"
+        "PWL"   => "Prior week low (regular sessions). Tested (Study 9): no edge either way, like a random price. A map of the larger trend, not an entry"
+        "PMH"   => "Prior month high (calendar month, including overnight). Tested (Study 9, RTH version): touched too rarely on ES to show an edge. A map of the larger trend, not an entry"
+        "PML"   => "Prior month low (calendar month, including overnight). Tested (Study 9, RTH version): touched too rarely on ES to show an edge. A map of the larger trend, not an entry"
+        "PQH"   => "Prior quarter high (calendar quarter, including overnight). Untested. A map of the larger trend, not an entry"
+        "PQL"   => "Prior quarter low (calendar quarter, including overnight). Untested. A map of the larger trend, not an entry"
+        "IBH"   => "Initial balance high (first hour, " + ibSess + " " + tz + "). Tested (Study 9): no edge either way"
+        "IBL"   => "Initial balance low (first hour, " + ibSess + " " + tz + "). Tested (Study 9): no edge either way"
+        "P"     => "Floor pivot P = (prior high + low + close) / 3. Tested (Study 9): no edge"
+        "R1"    => "Floor pivot R1 = 2P - prior low. Tested (Study 9): tended to BREAK, not hold (-2.8 pts vs random after 30 min, t -2.2)"
+        "S1"    => "Floor pivot S1 = 2P - prior high. Tested (Study 9): no edge"
+        "AVWAP" => "Anchored VWAP (start: " + avwapMode + "): average price paid since the anchor"
+        "ALERT" => "Your custom alert level (e.g. short strike or stop)"
+        => str.startswith(n, "Zone") ? "Swing support / resistance zone: " + str.replace(str.replace(n, "Zone ", ""), "x", "") + " higher-timeframe swing highs/lows cluster here (more = stronger). Expect a reaction; a clean close through it often runs to the next zone or level." : n
+
+var float[]  lp = array.new<float>()
+var string[] lt = array.new<string>()
+var color[]  lc = array.new<color>()
+addLbl(label[] arr, float price, string txt, color col) =>
+    if not na(price)
+        lp.push(price)
+        lt.push(txt)
+        lc.push(col)
+chartAtr = ta.atr(atrLen)
+
+if barstate.islast
+    // labels
+    for l in lbls
+        l.delete()
+    lbls.clear()
+    lp.clear()
+    lt.clear()
+    lc.clear()
+    if showPrior
+        addLbl(lbls, pdh, "PDH", colPdh)
+        addLbl(lbls, pdl, "PDL", colPdl)
+        addLbl(lbls, pdc, "PDC", colPdc)
+    if showON2
+        addLbl(lbls, onHigh, "ONH", colOn)
+        addLbl(lbls, onLow,  "ONL", colOn)
+    if showOR2 and inRTH
+        addLbl(lbls, orH, "ORH", colOr)
+        addLbl(lbls, orL, "ORL", colOr)
+    if showVW2 and inRTH
+        addLbl(lbls, rthVwap, "VWAP", colVw)
+    if showAVWAP
+        addLbl(lbls, avwap, "AVWAP", colAv)
+    if stopLvl > 0
+        addLbl(lbls, stopLvl, "ALERT", colAlert)
+    if show20 and nearP(hi20)
+        addLbl(lbls, hi20, "20DH", colT20)
+    if show20 and nearP(lo20)
+        addLbl(lbls, lo20, "20DL", colT20)
+    if showPW and nearP(pwhV)
+        addLbl(lbls, pwhV, "PWH", colPw)
+    if showPW and nearP(pwlV)
+        addLbl(lbls, pwlV, "PWL", colPw)
+    if showPM and nearP(pmhV)
+        addLbl(lbls, pmhV, "PMH", colPm)
+    if showPM and nearP(pmlV)
+        addLbl(lbls, pmlV, "PML", colPm)
+    if showPQ and nearP(pqhV)
+        addLbl(lbls, pqhV, "PQH", colPq)
+    if showPQ and nearP(pqlV)
+        addLbl(lbls, pqlV, "PQL", colPq)
+    if showIB and isIntra and inRTH and ibDone
+        addLbl(lbls, ibH, "IBH", colIb)
+        addLbl(lbls, ibL, "IBL", colIb)
+    if showPiv and nearP(pivP)
+        addLbl(lbls, pivP, "P", colPv)
+    if showPiv and nearP(pivR1)
+        addLbl(lbls, pivR1, "R1", colPv)
+    if showPiv and nearP(pivS1)
+        addLbl(lbls, pivS1, "S1", colPv)
+    if showZones
+        addLbl(lbls, z1, "Zone " + str.tostring(c1) + "x", z1 > close ? color.red : color.green)
+        addLbl(lbls, z2, "Zone " + str.tostring(c2) + "x", z2 > close ? color.red : color.green)
+        addLbl(lbls, z3, "Zone " + str.tostring(c3) + "x", z3 > close ? color.red : color.green)
+        addLbl(lbls, z4, "Zone " + str.tostring(c4) + "x", z4 > close ? color.red : color.green)
+        addLbl(lbls, z5, "Zone " + str.tostring(c5) + "x", z5 > close ? color.red : color.green)
+        addLbl(lbls, z6, "Zone " + str.tostring(c6) + "x", z6 > close ? color.red : color.green)
+    // render: all, merged groups, or none
+    if lblMode != "Hidden" and lp.size() > 0
+        ord = lp.sort_indices(order.ascending)
+        tol = lblMode == "Merged" ? mergeAtr * nz(chartAtr) : -1.0
+        gi = 0
+        while gi < ord.size()
+            k0 = ord.get(gi)
+            names = lt.get(k0)
+            lo = lp.get(k0)
+            hi = lo
+            col0 = lc.get(k0)
+            gj = gi + 1
+            while gj < ord.size() and lp.get(ord.get(gj)) - lo <= tol
+                names := lt.get(ord.get(gj)) + " · " + names
+                hi := lp.get(ord.get(gj))
+                gj += 1
+            ptxt = hi == lo ? str.tostring(lo, format.mintick) : str.tostring(lo, format.mintick) + "–" + str.tostring(hi, format.mintick)
+            tip = ""
+            for q = gi to gj - 1
+                kq = ord.get(q)
+                tip := lt.get(kq) + " " + str.tostring(lp.get(kq), format.mintick) + ": " + lvlDesc(lt.get(kq)) + (q > gi ? "\n" + tip : "")
+            lbls.push(label.new(bar_index + lblOffset, (lo + hi) / 2, names + " " + ptxt, style=label.style_label_left, color=color.new(col0, 85), textcolor=col0, size=size.small, tooltip=tip))
+            gi := gj
+
+    // daily+ charts: short prior-bar lines (session plots are intraday only)
+    for l in rlines
+        l.delete()
+    rlines.clear()
+    if not isIntra and showPrior
+        rlines.push(line.new(bar_index - 10, pdh, bar_index + lblOffset, pdh, color=colPdh, width=wPrior))
+        rlines.push(line.new(bar_index - 10, pdl, bar_index + lblOffset, pdl, color=colPdl, width=wPrior))
+        rlines.push(line.new(bar_index - 10, pdc, bar_index + lblOffset, pdc, color=colPdc, width=wOther))
+
+
+// ───────────────────────── Levels table ─────────────────────────
+var table tbl = na
+if barstate.islast and showTable
+    pos = switch tblPos
+        "Bottom left"  => position.bottom_left
+        "Bottom right" => position.bottom_right
+        "Top left"     => position.top_left
+        "Top right"    => position.top_right
+        "Middle left"  => position.middle_left
+        => position.middle_right
+    tsz = tblSize == "Tiny" ? size.tiny : tblSize == "Small" ? size.small : size.normal
+    if not na(tbl)
+        tbl.delete()
+    string[] nm = array.new<string>()
+    float[]  px = array.new<float>()
+    color[]  cl = array.new<color>()
+    if showPrior and not na(pdh)
+        nm.push(shortNames ? "PDH" : "Prior high"), px.push(pdh), cl.push(colPdh)
+    if showPrior and not na(pdl)
+        nm.push(shortNames ? "PDL" : "Prior low"), px.push(pdl), cl.push(colPdl)
+    if showPrior and not na(pdc)
+        nm.push(shortNames ? "PDC" : "Prior close"), px.push(pdc), cl.push(colPdc)
+    if showON2 and not na(onHigh)
+        nm.push(shortNames ? "ONH" : "Overnight high"), px.push(onHigh), cl.push(colOn)
+    if showON2 and not na(onLow)
+        nm.push(shortNames ? "ONL" : "Overnight low"), px.push(onLow), cl.push(colOn)
+    if showOR2 and inRTH and not na(orH)
+        nm.push(shortNames ? "ORH" : "OR high"), px.push(orH), cl.push(colOr)
+    if showOR2 and inRTH and not na(orL)
+        nm.push(shortNames ? "ORL" : "OR low"), px.push(orL), cl.push(colOr)
+    if showVW2 and inRTH and not na(rthVwap)
+        nm.push("VWAP"), px.push(rthVwap), cl.push(colVw)
+    if showAVWAP and not na(avwap)
+        nm.push(shortNames ? "AVWAP" : "Anchored VWAP"), px.push(avwap), cl.push(colAv)
+    if show20 and not na(hi20)
+        nm.push(shortNames ? "20DH" : "20-day high"), px.push(hi20), cl.push(colT20)
+    if show20 and not na(lo20)
+        nm.push(shortNames ? "20DL" : "20-day low"), px.push(lo20), cl.push(colT20)
+    if showPW and not na(pwhV)
+        nm.push(shortNames ? "PWH" : "Prior week high"), px.push(pwhV), cl.push(colPw)
+    if showPW and not na(pwlV)
+        nm.push(shortNames ? "PWL" : "Prior week low"), px.push(pwlV), cl.push(colPw)
+    if showPM and not na(pmhV)
+        nm.push(shortNames ? "PMH" : "Prior month high"), px.push(pmhV), cl.push(colPm)
+    if showPM and not na(pmlV)
+        nm.push(shortNames ? "PML" : "Prior month low"), px.push(pmlV), cl.push(colPm)
+    if showPQ and not na(pqhV)
+        nm.push(shortNames ? "PQH" : "Prior quarter high"), px.push(pqhV), cl.push(colPq)
+    if showPQ and not na(pqlV)
+        nm.push(shortNames ? "PQL" : "Prior quarter low"), px.push(pqlV), cl.push(colPq)
+    if showIB and isIntra and inRTH and ibDone and not na(ibH)
+        nm.push(shortNames ? "IBH" : "IB high"), px.push(ibH), cl.push(colIb)
+        nm.push(shortNames ? "IBL" : "IB low"), px.push(ibL), cl.push(colIb)
+    if showPiv and not na(pivP)
+        nm.push("P"), px.push(pivP), cl.push(colPv)
+        nm.push("R1"), px.push(pivR1), cl.push(colPv)
+        nm.push("S1"), px.push(pivS1), cl.push(colPv)
+    if stopLvl > 0
+        nm.push(shortNames ? "ALERT" : "ALERT / strike"), px.push(stopLvl), cl.push(colAlert)
+    if showZones
+        if not na(z1)
+            nm.push("Zone " + str.tostring(c1) + "x"), px.push(z1), cl.push(z1 > close ? color.red : color.green)
+        if not na(z2)
+            nm.push("Zone " + str.tostring(c2) + "x"), px.push(z2), cl.push(z2 > close ? color.red : color.green)
+        if not na(z3)
+            nm.push("Zone " + str.tostring(c3) + "x"), px.push(z3), cl.push(z3 > close ? color.red : color.green)
+        if not na(z4)
+            nm.push("Zone " + str.tostring(c4) + "x"), px.push(z4), cl.push(z4 > close ? color.red : color.green)
+        if not na(z5)
+            nm.push("Zone " + str.tostring(c5) + "x"), px.push(z5), cl.push(z5 > close ? color.red : color.green)
+        if not na(z6)
+            nm.push("Zone " + str.tostring(c6) + "x"), px.push(z6), cl.push(z6 > close ? color.red : color.green)
+    nm.push("►"), px.push(close), cl.push(color.white)
+    idx = px.sort_indices(order.descending)
+    // keep only the levels nearest to price: tblRows above and tblRows below
+    pRow = 0
+    for r = 0 to idx.size() - 1
+        if nm.get(idx.get(r)) == "►"
+            pRow := r
+    first = math.max(0, pRow - tblRows)
+    last  = math.min(idx.size() - 1, pRow + tblRows)
+    string[] rgN = array.new<string>()
+    float[]  rgH = array.new<float>()
+    float[]  rgL = array.new<float>()
+    color[]  rgC = array.new<color>()
+    if showRng
+        if show20 and not na(hi20) and not na(lo20)
+            rgN.push("20-day range"), rgH.push(hi20), rgL.push(lo20), rgC.push(colT20)
+        if showPW and not na(pwhV) and not na(pwlV)
+            rgN.push("Prior week"), rgH.push(pwhV), rgL.push(pwlV), rgC.push(colPw)
+        if showPM and not na(pmhV) and not na(pmlV)
+            rgN.push("Prior month"), rgH.push(pmhV), rgL.push(pmlV), rgC.push(colPm)
+        if showPQ and not na(pqhV) and not na(pqlV)
+            rgN.push("Prior quarter"), rgH.push(pqhV), rgL.push(pqlV), rgC.push(colPq)
+    nRg = rgN.size()
+    tbl := table.new(pos, 3, last - first + 1 + (nRg > 0 ? nRg + 1 : 0), bgcolor=color.new(color.black, 40), border_width=0, frame_width=1, frame_color=color.new(color.gray, 75))
+    for r = first to last
+        k = idx.get(r)
+        p = px.get(k)
+        isPx = nm.get(k) == "►"
+        d = p - close
+        sgn = d > 0 ? "+" : ""
+        dPts = sgn + str.tostring(d, format.mintick)
+        dPct = sgn + str.tostring(d / close * 100, "#.##") + "%"
+        dTxt = isPx ? "" : distMode == "Points" ? dPts : distMode == "Percent" ? dPct : dPts + " (" + dPct + ")"
+        bg = isPx ? color.new(color.white, 82) : na
+        row = r - first
+        nmK = nm.get(k)
+        nmShort = nmK == "Prior high" ? "PDH" : nmK == "Prior low" ? "PDL" : nmK == "Prior close" ? "PDC" : nmK == "Overnight high" ? "ONH" : nmK == "Overnight low" ? "ONL" : nmK == "OR high" ? "ORH" : nmK == "OR low" ? "ORL" : nmK == "Anchored VWAP" ? "AVWAP" : nmK == "ALERT / strike" ? "ALERT" : nmK == "20-day high" ? "20DH" : nmK == "20-day low" ? "20DL" : nmK == "Prior week high" ? "PWH" : nmK == "Prior week low" ? "PWL" : nmK == "Prior month high" ? "PMH" : nmK == "Prior month low" ? "PML" : nmK == "Prior quarter high" ? "PQH" : nmK == "Prior quarter low" ? "PQL" : nmK == "IB high" ? "IBH" : nmK == "IB low" ? "IBL" : nmK
+        tbl.cell(0, row, nmK, text_color=cl.get(k), text_size=tsz, text_halign=text.align_left, bgcolor=bg, tooltip=isPx ? "► = current price. Rows above / below are the nearest levels. Study 8: first touches of PDH, PDL, VWAP and round numbers tended to push through rather than bounce." : lvlDesc(nmShort))
+        tbl.cell(1, row, str.tostring(p, format.mintick), text_color=cl.get(k), text_size=tsz, text_halign=text.align_right, bgcolor=bg, tooltip=isPx ? "Current price" : "Level price")
+        tbl.cell(2, row, dTxt, text_color=d > 0 ? color.new(color.red, 20) : color.new(color.green, 20), text_size=tsz, text_halign=text.align_right, bgcolor=bg, tooltip=isPx ? "" : "Distance from current price (red = above, green = below)")
+    if nRg > 0
+        r0 = last - first + 1
+        tbl.cell(0, r0, "Range", text_color=color.new(color.white, 40), text_size=tsz, text_halign=text.align_left, tooltip="Width = (high - low) / low. Position = where price sits in the range: 0% = at the low, 100% = at the high; below 0 or above 100 = outside it. Context, untested.")
+        tbl.cell(1, r0, "width", text_color=color.new(color.white, 40), text_size=tsz, text_halign=text.align_right)
+        tbl.cell(2, r0, "price at", text_color=color.new(color.white, 40), text_size=tsz, text_halign=text.align_right)
+        for q = 0 to nRg - 1
+            h_ = rgH.get(q), l_ = rgL.get(q)
+            wPct = (h_ - l_) / l_ * 100
+            posP = h_ > l_ ? (close - l_) / (h_ - l_) * 100 : na
+            posTxt = na(posP) ? "-" : posP > 100 ? "above (" + str.tostring(posP, "#") + "%)" : posP < 0 ? "below (" + str.tostring(posP, "#") + "%)" : str.tostring(posP, "#") + "%"
+            tip = rgN.get(q) + ": high " + str.tostring(h_, format.mintick) + ", low " + str.tostring(l_, format.mintick) + ". Width " + str.tostring(wPct, "#.0") + "% of price; price is " + posTxt + " of the way up the range."
+            tbl.cell(0, r0 + 1 + q, rgN.get(q), text_color=rgC.get(q), text_size=tsz, text_halign=text.align_left, tooltip=tip)
+            tbl.cell(1, r0 + 1 + q, str.tostring(wPct, "#.0") + "%", text_color=rgC.get(q), text_size=tsz, text_halign=text.align_right, tooltip=tip)
+            tbl.cell(2, r0 + 1 + q, posTxt, text_color=na(posP) ? color.gray : posP > 100 ? color.new(color.green, 10) : posP < 0 ? color.new(color.red, 10) : color.new(color.white, 15), text_size=tsz, text_halign=text.align_right, tooltip=tip)
+
+
+// ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
+alertcondition(ta.crossunder(close, pdl),    "Close below prior session low",  "{{ticker}} closed below the prior session low at {{close}}. Study 8: first touches of the prior low tended to push through (no bounce edge), so a close below favours continuation toward the next level down. Back above = failed breakdown.")
+alertcondition(ta.crossover(close, pdh),     "Close above prior session high", "{{ticker}} closed above the prior session high at {{close}}. Study 8: first touches of the prior high tended to push through (no bounce edge), so a close above favours continuation toward the next level up. Back below = failed breakout.")
+alertcondition(ta.crossunder(close, onLow),  "Close below overnight low",  "{{ticker}} closed below the overnight low at {{close}}. Context only: Study 8 found no edge at the overnight low either way. Check the next level down and your bias tools before acting.")
+alertcondition(ta.crossover(close, onHigh),  "Close above overnight high", "{{ticker}} closed above the overnight high at {{close}}. Context only: Study 8 found no edge at the overnight high either way. Check the next level up and your bias tools before acting.")
+alertcondition(ta.crossunder(close, stopLvl) and stopLvl > 0, "Close below custom level", "{{ticker}} closed below your custom alert level at {{close}}. Check your strike / stop.")
+alertcondition(ta.crossover(close, stopLvl) and stopLvl > 0,  "Close above custom level", "{{ticker}} closed above your custom alert level at {{close}}. Check your strike / stop.")
+alertcondition(ta.crossover(close, hi20),  "Close above 20-day high", "{{ticker}} closed above its 20-day high at {{close}}. Study 9: the 20-day high was the strongest break-through level on ES (touches continued ~4 pts further than random in 30 min). A breakout of the trend range: don't fade it blindly; context, not a card trigger.")
+alertcondition(ta.crossunder(close, lo20), "Close below 20-day low",  "{{ticker}} closed below its 20-day low at {{close}}. The trend range has broken down. Study 9: too few touches to test; context, not a card trigger.")
+alertcondition(ta.crossover(close, pwhV),  "Close above prior week high", "{{ticker}} closed above the prior week high at {{close}}. Study 9: no edge either way; context for the larger trend.")
+alertcondition(ta.crossunder(close, pwlV), "Close below prior week low",  "{{ticker}} closed below the prior week low at {{close}}. Study 9: no edge either way; context for the larger trend.")

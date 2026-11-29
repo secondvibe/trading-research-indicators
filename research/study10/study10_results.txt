@@ -1,0 +1,168 @@
+====================================================================================================
+STUDY 10 — PART 1: earnings levels on the Mag 7 (daily bars, 2007-2026; META from 2012, TSLA from 2010)
+Reaction day R = report bar or next bar, whichever has the larger open gap (handles before-open vs after-close).
+EH/EL = high/low of R.  PC = close before R.  Returns are excess over the stock's own average drift.
+====================================================================================================
+
+Events: 511  (AAPL 78, MSFT 78, GOOGL 78, AMZN 78, META 57, NVDA 77, TSLA 65)
+Median |gap| 4.5%, median |reaction-day move| 4.7%
+
+1a. Drift after the reaction day, signed by the reaction-day direction (+ = continues, - = reverses)
+  drift 5d after R (all)                         n=511   mean=+0.52%  t=+2.2  halves +0.66 / +0.38  PASS
+  drift 10d after R (all)                        n=510   mean=+0.52%  t=+1.7  halves +0.62 / +0.43  -
+  drift 20d after R (all)                        n=508   mean=+0.51%  t=+1.2  halves +0.60 / +0.42  -
+  drift 5d, bigger-than-median moves only        n=256   mean=+0.81%  t=+2.2  halves +0.69 / +0.93  PASS
+  drift 20d, bigger-than-median moves only       n=256   mean=+0.89%  t=+1.4  halves +0.85 / +0.92  -
+  drift 20d, reaction up only                    n=275   mean=-0.76%  t=-1.2  halves -1.17 / -0.35  -
+  drift 20d, reaction down only                  n=233   mean=+2.02%  t=+3.7  halves +2.30 / +1.74  PASS
+
+1b. First daily close above EH (or below EL) within 60 bars; forward return in the break direction
+  close beyond EH -> 5d in break direction       n=248   mean=+0.46%  t=+1.6  halves +0.53 / +0.39  -
+  close beyond EH -> 20d in break direction      n=246   mean=-0.68%  t=-1.1  halves -0.25 / -1.11  -
+  close beyond EL -> 5d in break direction       n=263   mean=+0.16%  t=+0.6  halves +0.48 / -0.15  -
+  close beyond EL -> 20d in break direction      n=260   mean=+0.78%  t=+1.4  halves +0.41 / +1.15  -
+  first break was in the reaction-day direction 59% of the time (n=511)
+
+1c. First touch of the level after R (within 60 bars): 5-bar move away from it (+ = held) vs random levels
+    Random levels: same distance from the R close as the real level, mirrored above/below; 10 per real level.
+  EH: touched 449 times; real -0.64%  random +0.01%
+  EH touch: real minus random                    n=449   mean=-0.66%  t=-2.9  halves -0.33 / -0.98  PASS
+  EL: touched 434 times; real +0.49%  random +0.19%
+  EL touch: real minus random                    n=434   mean=+0.30%  t=+1.4  halves +0.14 / +0.47  -
+  PC: touched 351 times; real +0.37%  random +0.12%
+  PC touch: real minus random                    n=351   mean=+0.25%  t=+1.2  halves +0.53 / -0.03  -
+
+1d. Gap fill: price trades back to the pre-earnings close (PC) within N bars (descriptive)
+  |gap| 1-3%: n=128  filled same day 42%, within 5 bars 63%, within 20 bars 78%
+  |gap| 3-6%: n=146  filled same day 17%, within 5 bars 35%, within 20 bars 60%
+  |gap| 6-+%: n=197  filled same day 4%, within 5 bars 12%, within 20 bars 29%
+
+====================================================================================================
+STUDY 10 — PART 2: prior week / month / quarter high & low, first touch in the following period
+Touch reaction = 5-bar move away from the level (+ = held); tested against random levels at the same
+distance from the period's open. Pooled across symbols; also per group (Mag 7 vs indexes).
+====================================================================================================
+
+  prior week high: touched 5191; real -0.40%  random -0.30%
+  prior week high: real-random, all              n=5191  mean=-0.09%  t=-1.8  halves -0.04 / -0.15  -
+  prior week high: real-random, mag7             n=3483  mean=-0.13%  t=-1.8  halves -0.08 / -0.18  -
+  prior week high: real-random, idx              n=1708  mean=-0.02%  t=-0.4  halves +0.04 / -0.08  -
+  prior week high: close through it -> 5d follow-through n=3926  mean=-0.24%  t=-3.4  halves -0.30 / -0.18  PASS
+
+  prior week low: touched 3984; real +0.60%  random +0.41%
+  prior week low: real-random, all               n=3984  mean=+0.19%  t=+3.0  halves +0.26 / +0.13  PASS
+  prior week low: real-random, mag7              n=2741  mean=+0.14%  t=+1.6  halves +0.17 / +0.11  -
+  prior week low: real-random, idx               n=1243  mean=+0.30%  t=+4.2  halves +0.46 / +0.15  PASS
+  prior week low: close through it -> 5d follow-through n=2692  mean=-0.23%  t=-2.3  halves -0.23 / -0.23  PASS
+
+  prior month high: touched 1304; real -0.62%  random -0.48%
+  prior month high: real-random, all             n=1304  mean=-0.13%  t=-1.4  halves -0.15 / -0.12  -
+  prior month high: real-random, mag7            n=861   mean=-0.15%  t=-1.1  halves -0.16 / -0.14  -
+  prior month high: real-random, idx             n=443   mean=-0.11%  t=-1.3  halves -0.17 / -0.04  -
+  prior month high: close through it -> 5d follow-through n=1144  mean=-0.02%  t=-0.1  halves -0.13 / +0.09  -
+
+  prior month low: touched 802; real +0.35%  random +0.02%
+  prior month low: real-random, all              n=802   mean=+0.32%  t=+2.3  halves +0.38 / +0.27  PASS
+  prior month low: real-random, mag7             n=558   mean=+0.43%  t=+2.2  halves +0.38 / +0.48  PASS
+  prior month low: real-random, idx              n=244   mean=+0.09%  t=+0.5  halves +0.42 / -0.24  -
+  prior month low: close through it -> 5d follow-through n=646   mean=-0.28%  t=-1.3  halves -0.19 / -0.37  -
+
+  prior quarter high: touched 494; real -0.98%  random -0.56%
+  prior quarter high: real-random, all           n=494   mean=-0.42%  t=-2.2  halves -0.30 / -0.53  PASS
+  prior quarter high: real-random, mag7          n=328   mean=-0.40%  t=-1.5  halves -0.23 / -0.57  -
+  prior quarter high: real-random, idx           n=166   mean=-0.45%  t=-3.1  halves -0.29 / -0.61  PASS
+  prior quarter high: close through it -> 5d follow-through n=444   mean=+0.39%  t=+2.2  halves +0.25 / +0.54  PASS
+
+  prior quarter low: touched 220; real +1.82%  random +0.53%
+  prior quarter low: real-random, all            n=220   mean=+1.29%  t=+3.5  halves +0.93 / +1.64  PASS
+  prior quarter low: real-random, mag7           n=152   mean=+1.67%  t=+3.4  halves +1.20 / +2.14  PASS
+  prior quarter low: real-random, idx            n=68    mean=+0.42%  t=+1.0  halves +0.43 / +0.41  -
+  prior quarter low: close through it -> 5d follow-through n=176   mean=-0.17%  t=-0.4  halves +0.05 / -0.39  -
+
+====================================================================================================
+STUDY 10 — PART 3: where price sits in its range vs the next 5 / 20 days (excess over own drift)
+Non-overlapping samples (every 5th / 20th bar) so t-stats are not inflated.  Buckets are % of range.
+====================================================================================================
+
+  20-day range, next 5 days:
+   [Mag 7]
+  below the low                                  n=290   mean=+0.81%  t=+2.1  halves +0.66 / +0.95  PASS
+  0-20%                                          n=744   mean=-0.09%  t=-0.4  halves -0.10 / -0.08  -
+  20-40%                                         n=993   mean=-0.22%  t=-1.2  halves +0.03 / -0.47  -
+  40-60%                                         n=1054  mean=-0.25%  t=-1.6  halves -0.32 / -0.18  -
+  60-80%                                         n=1283  mean=-0.03%  t=-0.2  halves -0.18 / +0.11  -
+  80-100%                                        n=1543  mean=+0.12%  t=+1.0  halves +0.21 / +0.03  -
+  above the high                                 n=608   mean=+0.22%  t=+1.0  halves +0.09 / +0.34  -
+   [indexes]
+  below the low                                  n=167   mean=+0.01%  t=+0.1  halves +0.04 / -0.01  -
+  0-20%                                          n=239   mean=+0.43%  t=+1.5  halves +1.17 / -0.30  -
+  20-40%                                         n=367   mean=+0.09%  t=+0.5  halves -0.07 / +0.25  -
+  40-60%                                         n=443   mean=-0.19%  t=-1.3  halves -0.30 / -0.08  -
+  60-80%                                         n=575   mean=+0.04%  t=+0.3  halves -0.24 / +0.31  -
+  80-100%                                        n=834   mean=-0.09%  t=-1.3  halves -0.07 / -0.12  -
+  above the high                                 n=357   mean=-0.06%  t=-0.6  halves -0.17 / +0.05  -
+
+  20-day range, next 20 days:
+   [Mag 7]
+  below the low                                  n=69    mean=-0.15%  t=-0.1  halves -4.68 / +4.26  -
+  0-20%                                          n=193   mean=+0.04%  t=+0.1  halves +0.64 / -0.55  -
+  20-40%                                         n=258   mean=+0.17%  t=+0.2  halves -0.08 / +0.41  -
+  40-60%                                         n=261   mean=-0.31%  t=-0.4  halves -0.50 / -0.12  -
+  60-80%                                         n=306   mean=-0.31%  t=-0.5  halves -1.29 / +0.66  -
+  80-100%                                        n=379   mean=+0.05%  t=+0.1  halves +0.55 / -0.44  -
+  above the high                                 n=160   mean=+0.89%  t=+0.9  halves +1.04 / +0.74  -
+   [indexes]
+  below the low                                  n=48    mean=+1.34%  t=+1.3  halves -1.41 / +4.09  -
+  0-20%                                          n=72    mean=-0.05%  t=-0.1  halves +1.67 / -1.76  -
+  20-40%                                         n=95    mean=+0.06%  t=+0.1  halves -1.04 / +1.15  -
+  40-60%                                         n=95    mean=+0.79%  t=+1.5  halves +0.27 / +1.29  -
+  60-80%                                         n=120   mean=-0.37%  t=-0.9  halves -0.64 / -0.09  -
+  80-100%                                        n=227   mean=-0.28%  t=-0.9  halves -0.25 / -0.31  -
+  above the high                                 n=87    mean=-0.54%  t=-1.4  halves -0.81 / -0.27  -
+
+  prior-month range, next 5 days:
+   [Mag 7]
+  below the low                                  n=810   mean=+0.09%  t=+0.4  halves -0.22 / +0.40  -
+  0-20%                                          n=552   mean=-0.17%  t=-0.7  halves -0.01 / -0.34  -
+  20-40%                                         n=701   mean=-0.15%  t=-0.7  halves -0.11 / -0.19  -
+  40-60%                                         n=865   mean=-0.23%  t=-1.2  halves +0.13 / -0.58  -
+  60-80%                                         n=885   mean=-0.22%  t=-1.3  halves -0.44 / -0.00  -
+  80-100%                                        n=894   mean=+0.03%  t=+0.2  halves -0.20 / +0.26  -
+  above the high                                 n=1808  mean=+0.24%  t=+2.1  halves +0.30 / +0.19  PASS
+   [indexes]
+  below the low                                  n=360   mean=+0.12%  t=+0.5  halves -0.05 / +0.28  -
+  0-20%                                          n=185   mean=+0.11%  t=+0.4  halves +0.63 / -0.40  -
+  20-40%                                         n=260   mean=+0.08%  t=+0.4  halves +0.15 / +0.02  -
+  40-60%                                         n=339   mean=+0.02%  t=+0.1  halves -0.15 / +0.19  -
+  60-80%                                         n=382   mean=-0.05%  t=-0.4  halves -0.16 / +0.07  -
+  80-100%                                        n=447   mean=-0.02%  t=-0.2  halves -0.37 / +0.33  -
+  above the high                                 n=1009  mean=-0.08%  t=-1.4  halves -0.09 / -0.08  -
+
+  prior-month range, next 20 days:
+   [Mag 7]
+  below the low                                  n=206   mean=-0.88%  t=-1.0  halves -1.72 / -0.04  -
+  0-20%                                          n=138   mean=+1.25%  t=+1.2  halves +0.58 / +1.93  -
+  20-40%                                         n=178   mean=-0.02%  t=-0.0  halves -1.17 / +1.13  -
+  40-60%                                         n=219   mean=+1.00%  t=+1.2  halves +0.76 / +1.25  -
+  60-80%                                         n=210   mean=-1.08%  t=-1.7  halves -0.52 / -1.64  -
+  80-100%                                        n=232   mean=-0.24%  t=-0.4  halves -0.46 / -0.02  -
+  above the high                                 n=443   mean=+0.23%  t=+0.4  halves +0.81 / -0.35  -
+   [indexes]
+  below the low                                  n=90    mean=+0.26%  t=+0.3  halves -1.88 / +2.41  -
+  0-20%                                          n=62    mean=+1.54%  t=+1.8  halves +2.75 / +0.32  -
+  20-40%                                         n=60    mean=-0.50%  t=-0.6  halves -0.47 / -0.52  -
+  40-60%                                         n=67    mean=+1.10%  t=+2.5  halves +0.46 / +1.72  PASS
+  60-80%                                         n=88    mean=-0.25%  t=-0.5  halves +0.23 / -0.74  -
+  80-100%                                        n=121   mean=-0.33%  t=-1.0  halves -0.36 / -0.30  -
+  above the high                                 n=256   mean=-0.44%  t=-1.6  halves -0.66 / -0.23  -
+
+====================================================================================================
+MULTIPLE TESTING: 94 tests run, 18 pass the usual rule; about 5 would pass by chance.
+Results that also clear |t| >= 3 (much less likely to be luck):
+  drift 20d, reaction down only                            n=233   t=+3.7
+  prior week high: close through it -> 5d follow-through   n=3926  t=-3.4
+  prior week low: real-random, all                         n=3984  t=+3.0
+  prior week low: real-random, idx                         n=1243  t=+4.2
+  prior quarter high: real-random, idx                     n=166   t=-3.1
+  prior quarter low: real-random, all                      n=220   t=+3.5
+  prior quarter low: real-random, mag7                     n=152   t=+3.4

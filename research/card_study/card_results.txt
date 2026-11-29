@@ -1,0 +1,120 @@
+# Card studies A, B, C, D, I  ·  SPX 2010-08-11 to 2026-11-27 (4099 days)
+# Model: ATM IV = 0.9 x VIX, put skew 0.4, call skew 0.25 per SD; costs 1% of width per side
+# R = P&L / max risk (width - credit). t = Newey-West on trades in entry order. pass_ = n>=30, |t|>=2, halves same sign
+
+## Study A: Card 1.1 put credit spread (17.5 delta, 38 DTE, width 0.6% of SPX, 50% TP / 2x-credit stop / 21 DTE; weekly ladder)
+                                     test   n  avgR    t  win   cw  worstR  maxDD_R    h1    h2  stops pass_
+                     Every week, no gates 819 0.011 2.69 72.0 0.13   -0.48     -2.4 0.018 0.005    6.2  True
+Card 1.1 gates (IVR>=25, contango, trend) 101 0.012 0.84 75.2 0.13   -0.48     -1.4 0.012 0.012    8.9 False
+      Card gates + credit >= 25% of width   0   NaN  NaN  NaN  NaN     NaN      NaN   NaN   NaN    NaN   NaN
+                 Weeks the gates were OFF 718 0.011 2.64 71.6 0.13   -0.44     -2.1 0.017 0.005    5.8  True
+                             Only IVR>=25 274 0.012 1.37 76.3 0.14   -0.48     -2.5 0.023 0.002    9.9 False
+                            Only contango 761 0.011 2.67 71.4 0.13   -0.48     -2.1 0.016 0.006    5.9  True
+          Only trend (>50d or higher low) 584 0.013 3.38 71.4 0.13   -0.48     -1.3 0.015 0.011    4.5  True
+
+  Card gates | 2018 Q4: n 0, sum R +0.00 · 2020 Feb-Apr: n 1, sum R +0.07, worst +0.07 · 2022: n 14, sum R -0.20, worst -0.19
+  No gates | 2018 Q4: n 13, sum R -1.33, worst -0.34 · 2020 Feb-Apr: n 11, sum R -0.71, worst -0.44 · 2022: n 50, sum R -1.17, worst -0.42
+  Gates on vs off (avg R difference, Welch t): (np.float64(0.0), np.float64(0.04))
+
+D1 check (IVR + contango gates on; trend rule as hard gate vs size dial):
+                                   test   n  avgR   t  win   cw  worstR  maxDD_R    h1     h2  stops  pass_
+Taken: not below 50d & 200d (hard gate) 159 0.011 1.1 75.5 0.13   -0.48     -1.5 0.027 -0.003   10.1  False
+ Skipped by hard gate: below 50d & 200d  57 0.011 0.7 73.7 0.14   -0.42     -1.3 0.012  0.010    8.8  False
+
+Sensitivity of 'Card 1.1 gates' to the model:
+                         test   n   avgR     t  win   cw  worstR  maxDD_R     h1     h2  stops  pass_
+ATM 0.85 / skew 0.4 / cost 1% 101  0.010  0.68 75.2 0.13   -0.50     -1.4  0.009  0.011    9.9  False
+ATM 0.95 / skew 0.4 / cost 1% 101  0.014  1.00 75.2 0.13   -0.46     -1.3  0.013  0.014    8.9  False
+ ATM 0.9 / skew 0.3 / cost 1% 101  0.013  0.96 78.2 0.14   -0.42     -1.1  0.015  0.011   13.9  False
+ ATM 0.9 / skew 0.5 / cost 1% 101  0.006  0.47 72.3 0.13   -0.53     -1.1 -0.004  0.016    7.9  False
+ ATM 0.9 / skew 0.4 / cost 0% 101  0.035  2.47 80.2 0.13   -0.46     -1.3  0.035  0.035    8.9   True
+ ATM 0.9 / skew 0.4 / cost 2% 101 -0.011 -0.80 74.3 0.13   -0.50     -2.0 -0.011 -0.012    8.9  False
+
+## Study B: Card 1.6 index pullback (XSP put spread 22.5 delta at/below the support MA, 17 DTE, 50% / 2x / 10 sessions or 7 DTE)
+                                       test   n  avgR    t  win   cw  worstR  maxDD_R    h1    h2  stops  pass_
+                     Card 1.6 exact trigger 110 0.037 3.78 84.5 0.15   -0.47     -1.0 0.037 0.037    4.5   True
+   Pullback only (no 'near rising MA' rule) 126 0.031 3.30 83.3 0.15   -0.54     -0.9 0.038 0.025    5.6   True
+Baseline: random days above 200d + contango 288 0.009 1.07 72.6 0.14   -0.72     -2.4 0.010 0.008    9.4  False
+
+  Card 1.6 | 2018 Q4: n 1, sum R -0.47, worst -0.47 · 2020 Feb-Apr: n 0, sum R +0.00 · 2022: n 1, sum R -0.07, worst -0.07
+  Card 1.6 vs random baseline (avg R difference, Welch t): (np.float64(0.028), np.float64(2.24))
+                                    test   n  avgR    t  win   cw  worstR  maxDD_R    h1    h2  stops  pass_
+Card 1.6 · ATM 0.85 / skew 0.4 / cost 1% 110 0.035 3.41 83.6 0.15   -0.51     -1.1 0.035 0.035    4.5   True
+Card 1.6 · ATM 0.95 / skew 0.4 / cost 1% 110 0.037 3.94 84.5 0.15   -0.44     -0.9 0.036 0.039    4.5   True
+ Card 1.6 · ATM 0.9 / skew 0.3 / cost 1% 110 0.041 3.76 85.5 0.16   -0.51     -1.2 0.036 0.046    6.4   True
+ Card 1.6 · ATM 0.9 / skew 0.5 / cost 1% 110 0.029 3.28 81.8 0.14   -0.45     -1.0 0.027 0.032    3.6   True
+ Card 1.6 · ATM 0.9 / skew 0.4 / cost 0% 110 0.060 6.17 86.4 0.15   -0.45     -0.8 0.060 0.061    4.5   True
+ Card 1.6 · ATM 0.9 / skew 0.4 / cost 2% 110 0.014 1.39 77.3 0.15   -0.49     -1.3 0.013 0.014    4.5  False
+
+  Signals before the one-at-a-time rule: 189
+
+## Study C: Card 1.8 iron condor vs 1.1 put spread on the same entries (45 DTE, 50% / 2x / 21 DTE, no adjustment)
+                                   test  n   avgR     t  win   cw  worstR  maxDD_R     h1     h2  stops  pass_
+         1.1 put spread only (18 delta) 35 -0.005 -0.20 74.3 0.14   -0.39     -0.9  0.008 -0.018   20.0  False
+        1.8 balanced condor 18/18 delta 33 -0.064 -1.03 54.5 0.33   -0.75     -1.5 -0.086 -0.044   15.2  False
+              1.8 call side at 16 delta 33 -0.054 -0.90 54.5 0.30   -0.76     -1.4 -0.078 -0.030   12.1  False
+1.8 skew-aware: put wing 1.5x call wing 33 -0.032 -0.72 54.5 0.24   -0.65     -1.1 -0.043 -0.022   12.1  False
+           Call spread alone (16 delta) 35 -0.022 -0.83 65.7 0.17   -0.37     -1.3  0.015 -0.056   28.6  False
+
+  Card 1.8 entry weeks: 35 of 820
+  1.8 balanced | 2018 Q4: n 0, sum R +0.00 · 2020 Feb-Apr: n 1, sum R +0.23, worst +0.23 · 2022: n 5, sum R +0.22, worst -0.52
+  1.1 same weeks | 2018 Q4: n 0, sum R +0.00 · 2020 Feb-Apr: n 1, sum R +0.07, worst +0.07 · 2022: n 5, sum R -0.49, worst -0.39
+
+## Study D: Card 2.5 vol regime shift (forward SPX return and VIX change vs all days)
+                                              test  days  episodes  spx5_ex    t5  vix5  spx21_ex   t21  vix21  vix>=30 within 21d %   h1/h2 spx21   h1/h2 vix21
+                                          All days  4078         1     0.01  0.12 -0.01      0.00  0.00  -0.01                  15.4 -0.02 / +0.02 -0.10 / +0.08
+Offense 1: VIX/VIX3M up through 0.95 (F1/F3 proxy)   142        88    -0.15 -0.96 -1.12      0.17  0.39  -2.54                  26.1 +0.31 / +0.03 -2.54 / -2.53
+      Offense 2: HYG 5d < -1% while SPX 5d > -0.5%    62        31     0.11  0.25 -0.75     -0.67 -0.81  -0.02                  29.0 -0.52 / -0.83 +0.99 / -1.03
+            Offense 3: RV10 within 2 pts of ATM IV  1007       104     0.15  1.50 -0.22      0.05  0.15   0.28                  12.4 -0.06 / +0.15 +0.20 / +0.36
+            Any two offense triggers within 5 days   447        71    -0.34 -1.84 -0.26     -0.11 -0.23  -0.67                  27.3 +0.03 / -0.25 -0.75 / -0.59
+
+  Base rate: VIX >= 30 within 21 days on 15.7 % of all days
+
+Spike fade: XSP put spread 17.5 delta, 38 DTE, 50% TP / 1.5x-credit stop / 21 DTE
+                                                                 test   n  avgR     t   win   cw  worstR  maxDD_R    h1    h2  stops  pass_
+Card 2.5 fade: first VIX-down + SPX-down day (VIX>=28, backwardation)   7 0.079 12.74 100.0 0.15    0.06      0.0 0.091 0.069    0.0  False
+                              Same entries, 2x stop (Tier 1 standard)   7 0.079 12.74 100.0 0.15    0.06      0.0 0.091 0.069    0.0  False
+                Other days in the same state (VIX>=28, backwardation) 136 0.043  3.71  82.4 0.15   -0.27     -1.6 0.015 0.072   12.5   True
+
+  Fade entries: forward SPX 5d excess 3.28 %, 21d excess 8.94 %
+  Entry dates: 2015-08-25, 2018-12-28, 2020-03-20, 2022-03-08, 2022-10-12, 2025-04-15, 2026-03-30
+
+## Study I: short-DTE credit spreads at 1.5x expected move (enter >= 2 DTE, out by the 1-DTE close; 50% TP / 2x stop at closes)
+                                                     test    n   avgR      t  win   cw  worstR  maxDD_R     h1     h2  stops  pass_  touch%
+                    PUT 2 DTE · every day (contango only) 1926  0.023   9.73 78.8 0.09   -1.02     -2.1  0.025  0.021    3.5   True     3.3
+               PUT 2 DTE · bullish gate + not HIGH&RISING  341  0.020   2.69 80.4 0.09   -1.01     -2.9  0.024  0.016    3.2   True     3.8
+                   CALL 2 DTE · every day (contango only) 1926 -0.030 -17.57  0.0 0.00   -1.01    -58.1 -0.031 -0.030   13.1   True     1.0
+CALL 2 DTE · S1 or below-200d-stretched + not HIGH&RISING   84 -0.032  -4.03  0.0 0.01   -0.48     -2.7 -0.026 -0.038   15.5   True     0.0
+                    PUT 3 DTE · every day (contango only) 1576  0.036  13.10 87.5 0.09   -1.01     -1.8  0.035  0.037    4.4   True     4.0
+               PUT 3 DTE · bullish gate + not HIGH&RISING  302  0.031   4.76 88.7 0.09   -0.76     -0.9  0.027  0.035    6.0   True     5.0
+                   CALL 3 DTE · every day (contango only) 1803 -0.027 -21.29  0.0 0.01   -0.63    -48.3 -0.026 -0.027   17.5   True     0.4
+CALL 3 DTE · S1 or below-200d-stretched + not HIGH&RISING   80 -0.027  -5.08  0.0 0.01   -0.30     -2.2 -0.024 -0.031   18.8   True     0.0
+                    PUT 5 DTE · every day (contango only) 1246  0.037  13.56 90.9 0.09   -1.01     -1.4  0.037  0.037    5.0   True     3.1
+               PUT 5 DTE · bullish gate + not HIGH&RISING  285  0.039   6.88 93.0 0.09   -1.01     -1.4  0.044  0.034    4.9   True     2.8
+                   CALL 5 DTE · every day (contango only) 1723 -0.024 -32.33  0.1 0.01   -0.33    -42.0 -0.024 -0.025   21.0   True     0.0
+CALL 5 DTE · S1 or below-200d-stretched + not HIGH&RISING   77 -0.028  -7.40  0.0 0.01   -0.20     -2.1 -0.025 -0.031   24.7   True     0.0
+
+  touch% = share of trades where the day's low/high reached the short strike before exit (closes-only exits miss these)
+                                      test    n   avgR      t  win   cw  worstR  maxDD_R     h1     h2  stops  pass_  touch%
+ PUT 3 DTE at 1.0x EM · every contango day 1527  0.033   6.08 81.7 0.13   -1.02     -5.4  0.039  0.027    6.4   True    13.5
+CALL 3 DTE at 1.0x EM · every contango day 1753 -0.035  -9.14 75.6 0.06   -1.01    -62.5 -0.034 -0.037   21.4   True     4.6
+ PUT 3 DTE at 2.0x EM · every contango day 1655  0.016  10.40 90.1 0.05   -1.01     -1.3  0.017  0.016    5.5   True     0.8
+CALL 3 DTE at 2.0x EM · every contango day 1852 -0.019 -77.59  0.0 0.00   -0.26    -35.2 -0.019 -0.019   12.4   True     0.0
+
+Sensitivity: PUT 3 DTE, bullish gate + not HIGH&RISING
+                         test   n  avgR    t  win   cw  worstR  maxDD_R    h1    h2  stops  pass_
+ATM 0.85 / skew 0.4 / cost 1% 305 0.025 3.87 88.9 0.08   -0.78     -1.0 0.023 0.027    5.9   True
+ATM 0.95 / skew 0.4 / cost 1% 300 0.037 5.65 88.3 0.10   -0.73     -0.8 0.032 0.041    5.7   True
+ ATM 0.9 / skew 0.3 / cost 1% 308 0.023 4.05 88.0 0.08   -0.68     -0.9 0.025 0.021    7.8   True
+ ATM 0.9 / skew 0.5 / cost 1% 298 0.041 6.31 87.2 0.10   -0.75     -0.8 0.040 0.042    4.0   True
+ ATM 0.9 / skew 0.4 / cost 0% 302 0.050 7.68 89.4 0.09   -0.73     -0.7 0.045 0.054    6.0   True
+ ATM 0.9 / skew 0.4 / cost 2% 302 0.012 1.86 85.4 0.09   -0.78     -1.3 0.008 0.017    6.0  False
+
+  Bullish gate vs every contango day, PUT 3 DTE (avg R difference, Welch t): (np.float64(-0.007), np.float64(-0.92))
+
+Cross-check, 2022-2026 only: PUT 3 DTE every contango day priced off VIX vs off VIX9D (the 9-day index)
+                  test   n   avgR      t  win   cw  worstR  maxDD_R     h1     h2  stops  pass_  touch%
+        Priced off VIX 495  0.039   9.10 86.1 0.09   -1.01     -1.0  0.035  0.043    5.3   True     4.4
+      Priced off VIX9D 498  0.032   6.14 86.1 0.09   -1.01     -1.5  0.034  0.030    6.6   True     5.0
+Priced off VIX9D, CALL 567 -0.030 -12.15  0.0 0.01   -0.60    -16.9 -0.037 -0.022   20.1   True     0.5
+

@@ -1,0 +1,67 @@
+# Studies 7 + 8 on ES 5-minute bars, 2026-05-28 to 2026-11-26 (131 RTH sessions)
+
+## Study 7: Trend Breaks (trade: entry at signal close, indicator stop capped 1.5 ATR, 2R target, flat by 15:55)
+                                                      test    n   avg   win     t  half1  half2  PASS
+                    Baseline: random entry, 1 ATR stop, 2R 3000  0.01 34.60  0.39  -0.01   0.03 False
+                                   All breaks (no filters)  278  0.04 35.61  0.39   0.18  -0.10 False
+                     STRONG breaks (RVOL>=1.5 + VWAP side)   66  0.07 36.36  0.49   0.33  -0.18 False
+                                               Weak breaks  212  0.02 35.38  0.24   0.13  -0.07 False
+                                   Breaks with volume only   69  0.04 34.78  0.29   0.28  -0.21 False
+                         Breaks on right side of VWAP only  192 -0.05 32.81 -0.50   0.04  -0.14 False
+                                           STRONG break UP   27  0.00 33.33  0.00   0.36  -0.25 False
+                                         STRONG break DOWN   39  0.12 38.46  0.54   0.31  -0.12 False
+                                               All retests  139 -0.03 32.37 -0.28  -0.12   0.07 False
+                              Retests after a STRONG break   37  0.16 40.54  0.74   0.25   0.06 False
+                                Retests after a weak break  102 -0.10 29.41 -0.90  -0.25   0.07 False
+                Retests on right side of VWAP (plan drawn)   97 -0.04 31.96 -0.31  -0.03  -0.06 False
+                                               Retest long   64 -0.06 31.25 -0.33  -0.41   0.39 False
+                                              Retest short   75 -0.01 33.33 -0.05   0.16  -0.18 False
+                                 STRONG breaks 09:35-11:00   51  0.09 37.25  0.43   0.45  -0.22 False
+                                 STRONG breaks 11:00-14:00    5  0.80 60.00  1.72   0.50   1.00 False
+                                 STRONG breaks 14:00-15:30   10 -0.40 20.00 -1.59  -0.14  -1.00 False
+STRONG breaks WITH daily trend (long in UP, short in DOWN)   16  0.12 37.50  0.38   0.50  -0.25 False
+                         STRONG breaks AGAINST daily trend   30 -0.04 33.33 -0.16   0.20  -0.45 False
+
+Failed breaks: ES points in the ORIGINAL break direction after the failure (negative = the trap kept going against the break)
+                         test  n   avg   win     t  half1  half2  PASS
+   All failed breaks (30 min) 63 -0.96 47.62 -0.46   2.26  -2.94 False
+   All failed breaks (60 min) 55  1.32 45.45  0.33  10.25  -4.64 False
+Failed STRONG breaks (30 min) 19 -5.64 36.84 -1.26   2.91 -11.86 False
+Failed STRONG breaks (60 min) 18 -1.11 44.44 -0.13  13.97 -13.18 False
+  Failed weak breaks (30 min) 44  1.06 52.27  0.94   1.94   0.56 False
+  Failed weak breaks (60 min) 37  2.50 45.95  0.84   8.12  -0.92 False
+Signals per session: breaks 2.1 (strong 0.5), retests 1.1, failed 0.5
+
+## Study 8: Key Levels, first RTH touch per level per day
+held_pct = did NOT close through the level by 0.25 ATR within 30 min. bounceN = ES points away from the level in the bounce direction after N min.
+    level                                 set   n  held_pct  base_held  bounce15  bounce30  bounce60  base30  edge30    t   h1    h2  PASS
+      PDH                         all touches  45      33.3       31.7      -1.3      -0.6       0.9    -0.3    -0.2 -0.1 -1.8   1.3 False
+      PDH touch + closed back (rejection bar)  16      56.2       49.2       6.2       4.7       0.6     3.2     1.5  0.4 -1.2   4.3 False
+      PDL                         all touches  45      17.8       31.7      -1.1      -1.1      -2.2    -0.3    -0.8 -0.2 -2.7   1.1 False
+      PDL touch + closed back (rejection bar)  18      33.3       49.2       1.9      -2.5      -6.4     3.2    -5.7 -1.1 -1.2 -10.0 False
+      PDC                         all touches  55      27.3       31.7      -1.4      -1.4       1.5    -0.3    -1.0 -0.4 -1.3  -1.3 False
+      PDC touch + closed back (rejection bar)  26      50.0       49.2       1.8      -1.8       5.7     3.2    -4.9 -1.3 -6.2  -3.5 False
+      ONH                         all touches  62      24.2       31.7      -3.6      -1.8       0.1    -0.3    -1.5 -0.7 -2.1  -1.0 False
+      ONH touch + closed back (rejection bar)  23      39.1       49.2      -4.4      -1.3      -3.0     3.2    -4.5 -1.8  1.5  -7.8 False
+      ONL                         all touches  66      33.3       31.7      -2.2       0.4      -2.1    -0.3     0.8  0.3  0.3   1.2 False
+      ONL touch + closed back (rejection bar)  37      54.1       49.2       3.1       5.2       1.8     3.2     2.0  0.6  2.1   2.1 False
+      ORH                         all touches  85      28.2       31.7       0.8       1.7       1.8    -0.3     2.1  1.0  1.3   2.8 False
+      ORH touch + closed back (rejection bar)  34      55.9       49.2       6.3       8.0       4.8     3.2     4.9  1.2  5.3   4.3 False
+      ORL                         all touches  83      28.9       31.7      -2.3      -2.5      -2.7    -0.3    -2.2 -1.0 -2.0  -2.2 False
+      ORL touch + closed back (rejection bar)  44      47.7       49.2       4.5       4.1       5.5     3.2     0.9  0.4  0.0   1.9 False
+     VWAP                         all touches 118      30.5       31.7      -1.3      -3.0      -2.5    -0.3    -2.7 -1.5 -3.8  -1.6 False
+     VWAP touch + closed back (rejection bar)  49      55.1       49.2       6.1       5.3       6.8     3.2     2.1  0.7 -3.2   8.5 False
+VWAP +1sd                         all touches 110      33.6       31.7      -1.2      -3.0      -5.3    -0.3    -2.6 -1.4 -2.9  -2.4 False
+VWAP +1sd touch + closed back (rejection bar)  55      52.7       49.2       3.1       0.5       0.4     3.2    -2.7 -1.1 -6.4   2.4 False
+VWAP -1sd                         all touches 111      34.2       31.7       0.5       1.7       1.9    -0.3     2.0  1.1 -0.7   4.6 False
+VWAP -1sd touch + closed back (rejection bar)  62      53.2       49.2       5.0       5.5       4.9     3.2     2.4  1.1 -0.0   4.7 False
+VWAP +2sd                         all touches  96      32.3       31.7      -2.0      -2.4      -3.0    -0.3    -2.0 -1.0 -1.2  -2.8 False
+VWAP +2sd touch + closed back (rejection bar)  50      50.0       49.2       1.3       1.3      -0.9     3.2    -1.9 -0.6 -2.6  -1.2 False
+VWAP -2sd                         all touches  94      28.7       31.7      -1.1      -0.9       0.6    -0.3    -0.6 -0.3  0.8  -1.8 False
+VWAP -2sd touch + closed back (rejection bar)  46      41.3       49.2       4.0       2.7       4.0     3.2    -0.5 -0.2  3.3  -2.3 False
+Round 100                         all touches  89      32.6       31.7      -0.2      -3.3      -3.7    -0.3    -3.0 -1.1 -5.5  -0.5 False
+Round 100 touch + closed back (rejection bar)  43      53.5       49.2       6.8       3.1       1.7     3.2    -0.1 -0.0  0.5  -1.1 False
+ Round 50                         all touches  85      18.8       31.7      -3.2      -1.7      -4.6    -0.3    -1.4 -0.5 -2.5  -0.3 False
+ Round 50 touch + closed back (rejection bar)  37      40.5       49.2       1.5       0.6       0.2     3.2    -2.6 -0.7  3.5  -6.3 False
+   Random                         all touches 723      31.7       31.7      -0.1      -0.3       0.8    -0.3     0.0  0.0  0.0   0.0 False
+   Random touch + closed back (rejection bar) 396      49.2       49.2       4.4       3.2       3.5     3.2     0.0  0.0  0.0   0.0 False

@@ -1,0 +1,293 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Global Regime  ·  v1.3  ·  2026-11-29 (daily EMA lines + name tags on intraday charts, EMA cross labels/alerts, ▲▼ on regime changes)
+// Trend regime for ANY chart, read from the chart symbol's own price.
+// Plan: "Global Regime Indicator — Research & Plan" (Claude doc)
+//
+// Two trend clocks give the state:
+//   long-term clock  (default: daily close vs 200-day SMA)  = which side to lean
+//   short-term clock (default: EMA 10 vs EMA 20, daily)     = moving with it now, or against it
+//   UPTREND · PULLBACK IN UPTREND · BOUNCE IN DOWNTREND · DOWNTREND · RANGE (ADX below the range level)
+// Tags: trend strength (ADX), volatility (ATR % ranked vs the past year), stretched (far from the EMA / RSI extreme).
+// Backdrop row: S&P 500 above / below its 200-day and VIX/VIX3M, for context on any chart.
+// Study 5 (Nov 2026, 15 assets, daily): the states sort RISK, not direction. DOWNTREND was followed by ~1.4x normal
+// volatility, UPTREND by ~0.9x; no state predicted returns. Tested entry: Dip buy = PULLBACK IN UPTREND + RSI(2) < 10
+// (+1.4% vs normal over 5 days, positive on 13/15 assets; ~200 distinct dates, so promising, not proven).
+// Higher-timeframe values use completed bars only (no repainting).
+// Hover the labels or the status box for explanations. Alerts: "Once per bar close".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Global Regime", shorttitle="Regime", overlay=true, max_labels_count=300)
+
+// ───────────────────────── Inputs ─────────────────────────
+preset = input.string("Swing", "Preset", options=["Day", "Swing", "Position", "Custom"], tooltip="Day: EMA 9/21 on the chart + daily close vs 50-day. Swing: daily EMA 10/20 + daily close vs 200-day. Position: daily EMA 20/50 + 12-month return. Custom: use the settings below.", group="Preset", display=display.none)
+
+stTfIn   = input.timeframe("D", "Short-term clock: timeframe", tooltip="Blank = chart timeframe. A higher timeframe uses its last completed bar.", group="Custom: short-term clock", display=display.none)
+stMethIn = input.string("EMA pair", "Method", options=["EMA pair", "SMA pair", "Supertrend"], group="Custom: short-term clock", display=display.none)
+fastIn   = input.int(10, "Fast length", minval=2, maxval=100, inline="ma", group="Custom: short-term clock", display=display.none)
+slowIn   = input.int(20, "Slow length", minval=3, maxval=200, inline="ma", group="Custom: short-term clock", display=display.none)
+stAtrIn  = input.int(10, "Supertrend ATR length", minval=2, maxval=50, inline="st", group="Custom: short-term clock", display=display.none)
+stMulIn  = input.float(3.0, "multiplier", minval=0.5, step=0.5, inline="st", group="Custom: short-term clock", display=display.none)
+
+ltTfIn   = input.timeframe("D", "Long-term clock: timeframe", group="Custom: long-term clock", display=display.none)
+ltMethIn = input.string("Price vs SMA", "Method", options=["Price vs SMA", "Price vs EMA", "MA cross (50 vs length)", "N-bar return"], tooltip="N-bar return: up if the close is above the close N bars ago (252 daily bars = 12-month time-series momentum).", group="Custom: long-term clock", display=display.none)
+ltLenIn  = input.int(200, "Length", minval=10, maxval=400, group="Custom: long-term clock", display=display.none)
+bufPct   = input.float(0.5, "Buffer before flipping (%)", minval=0, maxval=5, step=0.1, tooltip="Price must clear the average by this much to flip the long-term clock. Stops flip-flopping around the line.", group="Custom: long-term clock", display=display.none)
+
+adxLen    = input.int(14, "ADX length", minval=5, maxval=50, group="Trend strength", display=display.none)
+adxRange  = input.float(20, "RANGE when ADX below", minval=5, maxval=40, group="Trend strength", display=display.none)
+adxStrong = input.float(25, "Strong trend when ADX above", minval=10, maxval=60, group="Trend strength", display=display.none)
+
+atrLen  = input.int(14, "ATR length", minval=2, maxval=50, group="Volatility", display=display.none)
+volLook = input.int(252, "Rank against last N bars", minval=50, maxval=1000, tooltip="ATR as % of price, ranked against this many bars of the clock's timeframe (252 daily bars ≈ 1 year).", group="Volatility", display=display.none)
+volCalm = input.int(20, "Calm below percentile", minval=1, maxval=50, group="Volatility", display=display.none)
+volHigh = input.int(80, "High above percentile", minval=50, maxval=99, group="Volatility", display=display.none)
+
+strEma  = input.int(20, "Stretch: EMA length", minval=5, maxval=100, group="Stretch", display=display.none)
+strAtr  = input.float(2.5, "Stretched when this many ATR from the EMA", minval=0.5, step=0.5, group="Stretch", display=display.none)
+rsiLen  = input.int(2, "RSI length", minval=2, maxval=14, inline="rsi", group="Stretch", display=display.none)
+rsiLo   = input.float(10, "oversold", minval=1, maxval=40, inline="rsi", group="Stretch", display=display.none)
+rsiHi   = input.float(90, "overbought", minval=60, maxval=99, inline="rsi", group="Stretch", display=display.none)
+
+confirmN = input.int(2, "Bars a new state must hold", minval=1, maxval=10, tooltip="Counted in bars of the short-term clock's timeframe. Filters one-bar flips.", group="Behaviour", display=display.none)
+
+showBack = input.bool(true, "Show S&P backdrop row", group="Backdrop", display=display.none)
+spxSym   = input.symbol("SP:SPX", "S&P 500 symbol", group="Backdrop", display=display.none)
+ratioSym = input.string("CBOE:VIX/CBOE:VIX3M", "VIX / VIX3M ratio", group="Backdrop", display=display.none)
+
+showMas  = input.bool(true, "Plot the clock averages (when on the chart timeframe)", group="Display", display=display.none)
+colFast  = input.color(#00E676, "EMA fast line", inline="ema", group="Display", display=display.none)
+colSlow  = input.color(#2979FF, "EMA slow line", inline="ema", group="Display", display=display.none)
+showDEma = input.bool(true, "Daily EMA lines on intraday charts", group="Display", tooltip="Draws the short-term clock's daily averages (EMA 10 / 20 on the Swing preset) on intraday charts as steps, using completed daily closes only.", display=display.none)
+showBg   = input.bool(true, "Tint background (uptrend / downtrend)", group="Display", display=display.none)
+bgTr     = input.int(92, "Background transparency", minval=50, maxval=98, group="Display", display=display.none)
+boxPos   = input.string("Top center", "Status box", options=["Top center", "Bottom center", "Top left", "Bottom right", "Middle right", "Off"], tooltip="Bottom left / right are used by Trend Breaks and ES Bias.", group="Display", display=display.none)
+padTop   = input.int(3, "Top positions: push the box down (lines)", minval=0, maxval=10, tooltip="Clears the chart legend and buy/sell buttons at the top of the chart.", group="Display", display=display.none)
+compact  = input.bool(true, "Compact box (1 line; hover for details)", group="Display", display=display.none)
+boxSize  = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+colUp    = input.color(color.green, "Uptrend", inline="c", group="Display", display=display.none)
+colDn    = input.color(color.red, "Downtrend", inline="c", group="Display", display=display.none)
+colCt    = input.color(color.orange, "Counter-trend", inline="c", group="Display", display=display.none)
+colRg    = input.color(color.gray, "Range", inline="c", group="Display", display=display.none)
+
+showLbl  = input.bool(true, "State changes", group="Show on chart", display=display.none)
+showDip  = input.bool(true, "Dip buy signals (tested)", group="Show on chart", tooltip="PULLBACK IN UPTREND + RSI below the dip level. Tested on daily bars (Swing preset) across 15 assets.", display=display.none)
+dipRsi   = input.float(10, "Dip buy: RSI below", minval=1, maxval=40, group="Show on chart", tooltip="Uses the Stretch RSI length (default 2). 10 is the tested value.", display=display.none)
+showStrL = input.bool(false, "Stretched up / down labels", group="Show on chart", tooltip="Stretched down was near-pass (bounce-prone), stretched up a weak 'don't chase'. Off by default to keep the chart clean.", display=display.none)
+showVolL = input.bool(false, "Volatility high labels", group="Show on chart", display=display.none)
+showX    = input.bool(true, "EMA cross labels (short-term clock flips)", group="Show on chart", tooltip="Marks the completed daily close where the fast average crossed the slow one (EMA 10 / 20 on the Swing preset). Study 5: context for risk, not a direction signal.", display=display.none)
+
+// ───────────────────────── Preset resolution ─────────────────────────
+stTf   = preset == "Day" ? "" : preset == "Swing" ? "D" : preset == "Position" ? "D" : stTfIn
+stMeth = preset == "Custom" ? stMethIn : "EMA pair"
+fast   = preset == "Day" ? 9 : preset == "Swing" ? 10 : preset == "Position" ? 20 : fastIn
+slow   = preset == "Day" ? 21 : preset == "Swing" ? 20 : preset == "Position" ? 50 : slowIn
+ltTf   = preset == "Custom" ? ltTfIn : "D"
+ltMeth = preset == "Day" ? "Price vs SMA" : preset == "Swing" ? "Price vs SMA" : preset == "Position" ? "N-bar return" : ltMethIn
+ltLen  = preset == "Day" ? 50 : preset == "Swing" ? 200 : preset == "Position" ? 252 : ltLenIn
+
+tfSec    = timeframe.in_seconds()
+stHigher = stTf != "" and timeframe.in_seconds(stTf) > tfSec
+ltHigher = ltTf != "" and timeframe.in_seconds(ltTf) > tfSec
+
+// ───────────────────────── Clock calculations ─────────────────────────
+shortCalc() =>
+    c = close
+    maF = stMeth == "SMA pair" ? ta.sma(c, fast) : ta.ema(c, fast)
+    maS = stMeth == "SMA pair" ? ta.sma(c, slow) : ta.ema(c, slow)
+    [stLine, stDir] = ta.supertrend(stMulIn, stAtrIn)
+    up = stMeth == "Supertrend" ? stDir < 0 : maF > maS
+    [diP, diM, adx] = ta.dmi(adxLen, adxLen)
+    atrP = ta.atr(atrLen) / c * 100
+    volRk = ta.percentrank(atrP, volLook)
+    e = ta.ema(c, strEma)
+    r = ta.rsi(c, rsiLen)
+    ext = (c - e) / ta.atr(atrLen)
+    [up, maF, maS, adx, volRk, ext, r, time, time_close]
+shortPrev() =>
+    [a, b, c, d, e, f, g, h, i] = shortCalc()
+    [a[1], b[1], c[1], d[1], e[1], f[1], g[1], h[1], i[1]]
+
+longCalc() =>
+    c = close
+    ma = ltMeth == "Price vs EMA" ? ta.ema(c, ltLen) : ta.sma(c, ltLen)
+    crossUp = ta.ema(c, 50) > ta.ema(c, ltLen)
+    retUp   = c > c[ltLen]
+    var int st = 0   // 1 = up, -1 = down, 0 = not known yet
+    if ltMeth == "MA cross (50 vs length)"
+        st := crossUp ? 1 : -1
+    else if ltMeth == "N-bar return"
+        st := retUp ? 1 : -1
+    else
+        if c > ma * (1 + bufPct / 100)
+            st := 1
+        else if c < ma * (1 - bufPct / 100)
+            st := -1
+    [st, ma, time_close]
+longPrev() =>
+    [a, b, c] = longCalc()
+    [a[1], b[1], c[1]]
+
+// Higher timeframes: use the current higher-timeframe bar only once it has closed (by this chart bar's close, or by the
+// clock on the latest bar, e.g. over a weekend); otherwise the previous completed bar. No repainting, no lookahead.
+useCur(t) => not na(t) and (t <= time_close or (barstate.islast and timenow >= t))
+[sUp0, sF0, sS0, sAdx0, sVol0, sExt0, sRsi0, sT0, sTc0] = shortCalc()
+[sUpC, sFC, sSC, sAdxC, sVolC, sExtC, sRsiC, sTC, sTcC] = request.security(syminfo.tickerid, stTf, shortCalc(), lookahead=barmerge.lookahead_on)
+[sUp1, sF1, sS1, sAdx1, sVol1, sExt1, sRsi1, sT1, sTc1] = request.security(syminfo.tickerid, stTf, shortPrev(), lookahead=barmerge.lookahead_on)
+[lUp0, lMa0, lTc0] = longCalc()
+[lUpC, lMaC, lTcC] = request.security(syminfo.tickerid, ltTf, longCalc(), lookahead=barmerge.lookahead_on)
+[lUp1, lMa1, lTc1] = request.security(syminfo.tickerid, ltTf, longPrev(), lookahead=barmerge.lookahead_on)
+sCur = useCur(sTcC)
+lCur = useCur(lTcC)
+
+stUp  = stHigher ? (sCur ? sUpC  : sUp1)  : sUp0
+maF   = stHigher ? (sCur ? sFC   : sF1)   : sF0
+maS   = stHigher ? (sCur ? sSC   : sS1)   : sS0
+adx   = stHigher ? (sCur ? sAdxC : sAdx1) : sAdx0
+volRk = stHigher ? (sCur ? sVolC : sVol1) : sVol0
+ext   = stHigher ? (sCur ? sExtC : sExt1) : sExt0
+rsiV  = stHigher ? (sCur ? sRsiC : sRsi1) : sRsi0
+srcT  = stHigher ? (sCur ? sTC   : sT1)   : sT0
+ltDir = ltHigher ? (lCur ? lUpC  : lUp1)  : lUp0
+ltUp  = ltDir == 1
+ltMa  = ltHigher ? (lCur ? lMaC  : lMa1)  : lMa0
+
+// ───────────────────────── State ─────────────────────────
+rawState = na(ltDir) or ltDir == 0 or na(adx) ? "" : adx < adxRange ? "RANGE" : ltUp and stUp ? "UPTREND" : ltUp ? "PULLBACK IN UPTREND" : stUp ? "BOUNCE IN DOWNTREND" : "DOWNTREND"
+newSrc = stHigher ? srcT != srcT[1] : true
+var string state = ""
+var string pend  = ""
+var int    held  = 0
+if newSrc and rawState != ""
+    if rawState == pend
+        held += 1
+    else
+        pend := rawState
+        held := 1
+    if held >= confirmN
+        state := pend
+prevState = bar_index == 0 ? "" : state[1]
+changed = state != prevState and prevState != "" and state != ""
+
+strong  = not na(adx) and adx >= adxStrong
+volTag  = na(volRk) ? "" : volRk < volCalm ? "calm" : volRk > volHigh ? "high" : "normal"
+strUp   = (not na(ext) and ext >= strAtr) or (not na(rsiV) and rsiV >= rsiHi)
+strDn   = (not na(ext) and ext <= -strAtr) or (not na(rsiV) and rsiV <= rsiLo)
+
+dip    = state == "PULLBACK IN UPTREND" and not na(rsiV) and rsiV < dipRsi
+dipNew = dip and not dip[1]
+strUpNew = strUp and not strUp[1]
+strDnNew = strDn and not strDn[1]
+volNew   = volTag == "high" and volTag[1] != "high"
+
+stCol(string st) => st == "UPTREND" ? colUp : st == "DOWNTREND" ? colDn : st == "RANGE" ? colRg : colCt
+
+// ───────────────────────── Explanations ─────────────────────────
+desc(string st) =>
+    switch st
+        "UPTREND" => "UPTREND: long-term clock up and short-term clock up. Calmest state: the next 20 days ran ~0.9x normal volatility (Study 5). Not a buy signal by itself: no state predicted returns."
+        "PULLBACK IN UPTREND" => "PULLBACK IN UPTREND: long-term clock up, short-term clock down. A dip inside an uptrend; normal volatility. This is where the tested Dip buy fires."
+        "BOUNCE IN DOWNTREND" => "BOUNCE IN DOWNTREND: long-term clock down, short-term clock up. A rally inside a downtrend; ~1.2x normal volatility, no reliable direction."
+        "DOWNTREND" => "DOWNTREND: long-term clock down and short-term clock down. Riskiest state: ~1.4x normal volatility over the next 20 days. Not a short signal: forward returns were not below average (rebounds are common)."
+        "RANGE" => "RANGE: ADX below " + str.tostring(adxRange) + ", so there is no meaningful trend right now, whichever way the averages point. Normal volatility, average returns."
+        => "Not enough history yet."
+whatNext(string st) =>
+    switch st
+        "UPTREND" => "Normal size is fine. Don't chase stretched moves; the tested entry is the Dip buy (a pullback with RSI(2) under 10)."
+        "PULLBACK IN UPTREND" => "Watch for the Dip buy (RSI(2) under 10): +1.4% vs normal over 5 days on 13 of 15 assets. Context, not a card trigger. A long-term flip to down would end the uptrend."
+        "BOUNCE IN DOWNTREND" => "Keep size small; rallies here went either way. A long-term flip to up would end the downtrend."
+        "DOWNTREND" => "Size down and widen stops. Don't short just because of this state; for direction use tested signals (e.g. ES Bias on ES)."
+        "RANGE" => "Direction signals are weak here; levels and mean-reversion setups tend to matter more than trend."
+        => ""
+shortWords = stMeth == "Supertrend" ? "Supertrend (" + str.tostring(stAtrIn) + ", " + str.tostring(stMulIn) + ")" : (stMeth == "SMA pair" ? "SMA " : "EMA ") + str.tostring(fast) + " vs " + str.tostring(slow)
+longWords  = ltMeth == "N-bar return" ? "close vs " + str.tostring(ltLen) + " bars ago" : ltMeth == "MA cross (50 vs length)" ? "EMA 50 vs " + str.tostring(ltLen) : "close vs " + str.tostring(ltLen) + (ltMeth == "Price vs EMA" ? " EMA" : " SMA")
+tfWord(string tf) => tf == "" ? "chart" : tf == "D" ? "daily" : tf == "W" ? "weekly" : tf
+clockTxt = "Short-term: " + shortWords + " (" + tfWord(stTf) + ") " + (stUp ? "up" : "down") + " · Long-term: " + longWords + " (" + tfWord(ltTf) + ") " + (ltUp ? "up" : "down")
+untested = "Study 5 (15 assets, daily): states sort risk, not direction."
+
+// ───────────────────────── Plots, background, labels ─────────────────────────
+plot(showMas and not stHigher and stMeth != "Supertrend" ? maF : na, "Short-term fast", colFast, 2)
+plot(showMas and not stHigher and stMeth != "Supertrend" ? maS : na, "Short-term slow", colSlow, 2)
+plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maF : na, "Daily fast (intraday)", colFast, 2, plot.style_stepline)
+plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maS : na, "Daily slow (intraday)", colSlow, 2, plot.style_stepline)
+plot(showMas and not ltHigher and ltMeth != "N-bar return" and ltMeth != "MA cross (50 vs length)" ? ltMa : na, "Long-term average", color.new(color.gray, 10), 2)
+// Name tags at the right edge so the two lines are identifiable at a glance
+var label tagF = na
+var label tagS = na
+if barstate.islast
+    label.delete(tagF)
+    label.delete(tagS)
+    emaOn = showMas and stMeth != "Supertrend" and (not stHigher or showDEma)
+    if emaOn and not na(maF) and not na(maS)
+        tfTxt = stHigher ? "Daily " : ""
+        mWord = stMeth == "SMA pair" ? "SMA " : "EMA "
+        tagF := label.new(bar_index + 2, maF, tfTxt + mWord + str.tostring(fast) + " (fast) " + str.tostring(maF, format.mintick), style=label.style_label_left, color=colFast, textcolor=color.black, size=size.small, tooltip="Short-term clock, fast average. Above the slow line = short-term clock UP.")
+        tagS := label.new(bar_index + 2, maS, tfTxt + mWord + str.tostring(slow) + " (slow) " + str.tostring(maS, format.mintick), style=label.style_label_left, color=colSlow, textcolor=color.white, size=size.small, tooltip="Short-term clock, slow average. Fast above slow = UP; fast below slow = DOWN. Study 5: sorts risk, not direction.")
+bgcolor(showBg and state == "UPTREND" ? color.new(colUp, bgTr) : showBg and state == "DOWNTREND" ? color.new(colDn, bgTr) : na, title="Regime background")
+
+if showLbl and changed
+    up = state == "UPTREND" or state == "BOUNCE IN DOWNTREND"
+    label.new(bar_index, up ? low : high, (state == "RANGE" ? "↔ " : up ? "▲ " : "▼ ") + state, style=up ? label.style_label_up : label.style_label_down, yloc=up ? yloc.belowbar : yloc.abovebar, color=color.new(stCol(state), 15), textcolor=color.white, size=size.small, tooltip="Regime changed: " + prevState + " → " + state + "\n" + desc(state) + "\nNext: " + whatNext(state) + "\n" + untested)
+
+stFlip = bar_index > 0 and not na(maF) and not na(maF[1]) and stUp != stUp[1]
+xWord  = stMeth == "Supertrend" ? "Supertrend" : (stMeth == "SMA pair" ? "SMA " : "EMA ") + str.tostring(fast) + "/" + str.tostring(slow)
+xTip(bool up) => (up ? "SHORT-TERM CLOCK UP: " : "SHORT-TERM CLOCK DOWN: ") + shortWords + " (" + tfWord(stTf) + ") crossed " + (up ? "up" : "down") + " on a completed close. " + (ltUp ? (up ? "Long-term clock is up, so this ends a pullback (back to UPTREND once confirmed)." : "Long-term clock is up, so this starts a PULLBACK IN UPTREND (where the Dip buy can fire).") : (up ? "Long-term clock is down, so this starts a BOUNCE IN DOWNTREND." : "Long-term clock is down, so this resumes the DOWNTREND.")) + "\nStudy 5: the clocks sort risk, not direction. Context, not a card trigger."
+if showX and stFlip
+    label.new(bar_index, stUp ? low : high, xWord + (stUp ? " ↑" : " ↓"), style=stUp ? label.style_label_up : label.style_label_down, yloc=stUp ? yloc.belowbar : yloc.abovebar, color=stUp ? colFast : colSlow, textcolor=stUp ? color.black : color.white, size=size.tiny, tooltip=xTip(stUp))
+dipTip = "DIP BUY (tested): PULLBACK IN UPTREND and RSI(" + str.tostring(rsiLen) + ") " + str.tostring(rsiV, "#") + " < " + str.tostring(dipRsi) + ". Study 5: +0.5% vs normal next day, +1.4% over 5 days, positive on 13 of 15 assets; SPX positive in 2009-14, 2015-20, 2021-26. ~200 distinct dates: promising, not proven.\nContext, not a card trigger (decision D4): no card trades this signal alone. On SPX/ES the matching card is 1.6 index pullback (Paper), which also needs SPX at a rising 20/50-day and contango. Skip if the long-term clock flips to down."
+if showDip and dipNew
+    label.new(bar_index, low, "DIP BUY", style=label.style_label_up, yloc=yloc.belowbar, color=color.new(colUp, 0), textcolor=color.white, size=size.small, tooltip=dipTip)
+if showStrL and strDnNew
+    label.new(bar_index, low, "stretched ↓", style=label.style_label_up, yloc=yloc.belowbar, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, tooltip="STRETCHED DOWN: far below the EMA " + str.tostring(strEma) + " or RSI(" + str.tostring(rsiLen) + ") oversold. Study 5: bounce-prone (+0.5% vs normal over 5 days, near-pass).\nNext: avoid pressing shorts here; wait for the bounce to fade before shorting.")
+if showStrL and strUpNew
+    label.new(bar_index, high, "stretched ↑", style=label.style_label_down, yloc=yloc.abovebar, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, tooltip="STRETCHED UP: far above the EMA " + str.tostring(strEma) + " or RSI(" + str.tostring(rsiLen) + ") overbought. Study 5: slightly below-normal returns over 1-5 days (weak).\nNext: don't chase; wait for a pullback to add.")
+if showVolL and volNew
+    label.new(bar_index, high, "vol high", style=label.style_label_down, yloc=yloc.abovebar, color=color.new(color.purple, 30), textcolor=color.white, size=size.tiny, tooltip="VOLATILITY HIGH: ATR as % of price is in the top 20% of the past year. Study 5: the next 20 days ran ~1.27x normal volatility.\nNext: size down and widen stops; expect bigger swings both ways.")
+
+// ───────────────────────── S&P backdrop ─────────────────────────
+// Latest COMPLETED cash close: today's once the cash session has closed (or the clock is past it on the last bar), else the prior day
+[spxUpC, spxTC, spxTcC] = request.security(spxSym, "D", [close > ta.sma(close, 200), time, time_close], lookahead=barmerge.lookahead_on)
+[spxUpP, spxTP] = request.security(spxSym, "D", [(close > ta.sma(close, 200))[1], time[1]], lookahead=barmerge.lookahead_on)
+[vixC, vixTcC] = request.security(ratioSym, "D", [close, time_close], lookahead=barmerge.lookahead_on)
+vixP = request.security(ratioSym, "D", close[1], lookahead=barmerge.lookahead_on)
+spxUp    = useCur(spxTcC) ? spxUpC : spxUpP
+spxT     = useCur(spxTcC) ? spxTC : spxTP
+vixRatio = useCur(vixTcC) ? vixC : vixP
+backTxt = na(spxT) ? "" : "S&P backdrop: SPX " + (spxUp ? "above" : "below") + " 200-day · VIX/VIX3M " + str.tostring(vixRatio, "#.00") + (vixRatio >= 1 ? " (high-vol)" : "") + "  (as of " + str.format_time(spxT, "MMM dd", "America/New_York") + ")"
+
+// ───────────────────────── Status box ─────────────────────────
+var table gbox = na
+if barstate.islast and boxPos != "Off"
+    if not na(gbox)
+        gbox.delete()
+    pos = switch boxPos
+        "Top left"      => position.top_left
+        "Bottom center" => position.bottom_center
+        "Bottom right"  => position.bottom_right
+        "Middle right"  => position.middle_right
+        => position.top_center
+    tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+    pad  = (boxPos == "Top center" or boxPos == "Top left") ? padTop : 0
+    nRow = compact ? 1 : 3
+    gbox := table.new(pos, 1, nRow + pad, frame_width=0, border_width=0)
+    for i = 0 to pad
+        if i < pad
+            gbox.cell(0, i, " ", text_size=tsz)
+    bg   = color.new(color.black, 30)
+    tags = "ADX " + str.tostring(adx, "#") + (strong ? " strong" : adx < adxRange ? " weak" : "") + " · vol " + volTag + " (" + str.tostring(volRk, "#") + " pct)" + (strUp ? " · stretched up" : strDn ? " · stretched down" : "") + (dip ? " · DIP BUY" : "")
+    tip = desc(state) + "\nNext: " + whatNext(state) + "\n\n" + clockTxt + "\nADX " + str.tostring(adx, "#.0") + ": below " + str.tostring(adxRange) + " = range, above " + str.tostring(adxStrong) + " = strong.\nVolatility: ATR % of price ranks " + str.tostring(volRk, "#") + " of 100 vs the last " + str.tostring(volLook) + " bars (calm below " + str.tostring(volCalm) + ", high above " + str.tostring(volHigh) + ").\nStretch: " + str.tostring(ext, "#.0") + " ATR from EMA " + str.tostring(strEma) + ", RSI(" + str.tostring(rsiLen) + ") " + str.tostring(rsiV, "#") + ". Stretched moves tend to pause or snap back.\nPreset: " + preset + ".\n" + untested + (dip ? "\n\n" + dipTip : "")
+    gbox.cell(0, pad, "Regime: " + (state == "" ? "warming up" : state) + "   " + tags, text_color=stCol(state), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip=tip + (showBack and backTxt != "" ? "\n\n" + backTxt : ""))
+    if not compact
+        gbox.cell(0, pad + 1, clockTxt, text_color=color.new(color.white, 30), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip="The two trend clocks behind the state. Change them under Preset → Custom.")
+        gbox.cell(0, pad + 2, showBack ? backTxt : "", text_color=color.new(color.white, 45), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip="Market backdrop from the S&P 500. For ES/SPX use the ES Daily Bias indicator for the tested S&P signals.")
+
+// ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
+alertcondition(changed, "Regime changed", "{{ticker}} GLOBAL REGIME changed to a new state (uptrend / pullback / bounce / downtrend / range). Open the chart and hover the label for what it means. States sort risk, not direction.")
+alertcondition(changed and state == "UPTREND", "Turned UPTREND", "{{ticker}} GLOBAL REGIME: UPTREND. Both trend clocks up; calmest state (~0.9x normal volatility). Not a buy signal by itself; the tested entry is the Dip buy.")
+alertcondition(changed and state == "DOWNTREND", "Turned DOWNTREND", "{{ticker}} GLOBAL REGIME: DOWNTREND. Both trend clocks down; riskiest state (~1.4x normal volatility). Size down and widen stops. Not a short signal by itself.")
+alertcondition(changed and state == "RANGE", "Entered RANGE", "{{ticker}} GLOBAL REGIME: RANGE. ADX is low, no meaningful trend; levels and mean reversion matter more.")
+alertcondition(dipNew, "Dip buy (tested)", "{{ticker}} GLOBAL REGIME DIP BUY: pullback in an uptrend with RSI(2) under the dip level. Tested +1.4% vs normal over 5 days on 13 of 15 assets (promising, not proven). Context, not a card trigger: check card 1.6's full rule on index charts.")
+alertcondition(strUpNew, "Stretched up", "{{ticker}} GLOBAL REGIME: price is stretched to the upside (far above its EMA or RSI overbought). Stretched moves tend to pause or snap back; avoid chasing.")
+alertcondition(strDnNew, "Stretched down", "{{ticker}} GLOBAL REGIME: price is stretched to the downside (far below its EMA or RSI oversold). Stretched moves tend to pause or bounce; avoid chasing shorts.")
+alertcondition(volNew, "Volatility high", "{{ticker}} GLOBAL REGIME: volatility moved into its top range for the past year. Expect wider swings; size down and widen stops.")
+alertcondition(stFlip and stUp, "Short-term clock up (EMA cross up)", "{{ticker}} GLOBAL REGIME: the short-term clock crossed UP (EMA 10 over EMA 20 daily on the Swing preset) on a completed close. Sorts risk, not direction (Study 5); context, not a card trigger.")
+alertcondition(stFlip and not stUp, "Short-term clock down (EMA cross down)", "{{ticker}} GLOBAL REGIME: the short-term clock crossed DOWN (EMA 10 under EMA 20 daily on the Swing preset) on a completed close. Sorts risk, not direction (Study 5); context, not a card trigger.")

@@ -1,0 +1,243 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Vol Regime (VIX)  ·  v1.1  ·  2026-11-28 (card §B bands first, decision D2)
+// Volatility state for sizing and option pricing. Works in its own pane on any chart.
+// HEADLINE = the playbook's Step 0 §B gate: VIX < 18 / 18-28 / > 28 and contango vs backwardation (Rule 3).
+// The percentile state below it is secondary context from Study 6.
+// Research: Notion > "ES Lead-Lag & Reversal Studies" > Study 6 (SPX/VIX daily, Dec 2009 - Nov 2026).
+//
+// State = VIX level (percentile vs the past year) x VIX direction (above / below its 20-day EMA):
+//   LOW / NORMAL / HIGH  &  RISING / FALLING
+// Tested: these states forecast VOLATILITY (HIGH & RISING: next 20 days ~1.5x normal; LOW & FALLING ~0.7x)
+// and how often SPX breaks its expected move, but NOT direction (VIX trend did not predict SPX returns).
+// Term structure: VIX/VIX3M >= 1 = backwardation (stress, bounce-prone), < 0.85 = calm (low edge);
+// VIX9D/VIX = near-term vs 1-month stress.
+// Values use the latest COMPLETED daily close (no lookahead). Hover the box and labels for explanations.
+// Alerts: "Once per bar close".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Vol Regime (VIX)", shorttitle="Vol Regime", overlay=false, max_labels_count=300)
+
+// ───────────────────────── Inputs ─────────────────────────
+vixSym = input.symbol("CBOE:VIX", "Volatility index", tooltip="VIX for S&P 500 / ES. VXN = Nasdaq 100, RVX = Russell 2000 (the tested numbers are for VIX / SPX only).", group="Data", display=display.none)
+r3Sym  = input.string("CBOE:VIX/CBOE:VIX3M", "VIX / VIX3M ratio", group="Data", display=display.none)
+r9Sym  = input.string("CBOE:VIX9D/CBOE:VIX", "VIX9D / VIX ratio", group="Data", display=display.none)
+refSym = input.symbol("SP:SPX", "Index for the expected move", group="Data", display=display.none)
+
+emaLen = input.int(20, "Direction: VIX vs its EMA [20]", minval=5, maxval=100, group="State rules (tested defaults)", display=display.none)
+look   = input.int(252, "Percentile lookback, days [252]", minval=50, maxval=1000, group="State rules (tested defaults)", display=display.none)
+hiPct  = input.float(80, "HIGH above percentile [80]", minval=50, maxval=99, group="State rules (tested defaults)", display=display.none)
+loPct  = input.float(20, "LOW below percentile [20]", minval=1, maxval=50, group="State rules (tested defaults)", display=display.none)
+bwLvl  = input.float(1.0, "Backwardation: VIX/VIX3M at or above [1.00]", step=0.01, group="State rules (tested defaults)", display=display.none)
+calmLv = input.float(0.85, "Calm: VIX/VIX3M below [0.85]", step=0.01, group="State rules (tested defaults)", display=display.none)
+bandLo = input.float(18, "Card §B: elevated from VIX [18]", group="Card §B bands (playbook)", tooltip="From _market-regime-filter.md §B. Change only if you change the card.", display=display.none)
+bandHi = input.float(28, "Card §B: spiking above VIX [28]", group="Card §B bands (playbook)", display=display.none)
+showBand = input.bool(true, "Card band lines (18 / 28)", group="Card §B bands (playbook)", display=display.none)
+
+showVix  = input.bool(true, "VIX line (live, chart timeframe)", group="Show in pane", display=display.none)
+showEma  = input.bool(true, "VIX 20-day EMA", group="Show in pane", display=display.none)
+showPct  = input.bool(true, "HIGH / LOW percentile levels", group="Show in pane", display=display.none)
+showBg   = input.bool(true, "Tint: backwardation / calm term structure", group="Show in pane", display=display.none)
+showSt   = input.bool(true, "Label each state change", group="Show in pane", display=display.none)
+showD4   = input.bool(true, "Label 'panic ending' (VIX back below VIX3M, tested D4)", group="Show in pane", display=display.none)
+showBw   = input.bool(true, "Label backwardation starts", group="Show in pane", display=display.none)
+showCalm = input.bool(false, "Label calm regime starts", group="Show in pane", display=display.none)
+
+boxPos  = input.string("Top right", "Status box", options=["Top right", "Top left", "Bottom right", "Bottom left", "Off"], group="Display", display=display.none)
+boxSize = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+compact = input.bool(true, "Compact box (2 lines; hover for details)", group="Display", display=display.none)
+colLo   = input.color(color.teal, "Low", inline="c", group="Display", display=display.none)
+colNo   = input.color(color.gray, "Normal", inline="c", group="Display", display=display.none)
+colHi   = input.color(color.orange, "High", inline="c", group="Display", display=display.none)
+colHR   = input.color(color.red, "High & rising", inline="c", group="Display", display=display.none)
+
+// ───────────────────────── Daily values (latest COMPLETED close) ─────────────────────────
+// Intraday charts: today's daily value only once that cash session has closed; otherwise the prior day.
+// Daily charts (ES daily bars start at 18:00 the evening before): read the daily value through 60-minute
+// bars so each chart bar gets that day's close, not the previous day's.
+isDaily = timeframe.isdaily
+LA = barmerge.lookahead_on
+
+vixCur() =>
+    v   = close
+    e   = ta.ema(v, emaLen)
+    pr  = ta.percentrank(v, look)
+    phi = ta.percentile_nearest_rank(v, look, hiPct)
+    plo = ta.percentile_nearest_rank(v, look, loPct)
+    [v, e, pr, phi, plo, time, time_close]
+vixPrv() =>
+    [a, b, c, d, f, g, h] = vixCur()
+    [a[1], b[1], c[1], d[1], f[1], g[1], h[1]]
+vixNest() =>
+    [a, b, c, d, f, g, h] = request.security(vixSym, "D", vixCur(), lookahead=LA)
+    [a, b, c, d, f, g, h]
+rCur() =>
+    [close, close[1], time_close]
+rPrv() =>
+    [close[1], close[2], time_close[1]]
+r3Nest() =>
+    [a, b, c] = request.security(r3Sym, "D", rCur(), lookahead=LA)
+    [a, b, c]
+r9Nest() =>
+    [a, b, c] = request.security(r9Sym, "D", rCur(), lookahead=LA)
+    [a, b, c]
+refCur() =>
+    [close, time_close]
+refPrv() =>
+    [close[1], time_close[1]]
+refNest() =>
+    [a, b] = request.security(refSym, "D", refCur(), lookahead=LA)
+    [a, b]
+
+[cV, cE, cP, cHi, cLo, cT, cTc] = request.security(vixSym, "D", vixCur(), lookahead=LA)
+[pV, pE, pP, pHi, pLo, pT, pTc] = request.security(vixSym, "D", vixPrv(), lookahead=LA)
+[hV, hE, hP, hHi, hLo, hT, hTc] = request.security(vixSym, "60", vixNest())
+[c3, c3p, c3t] = request.security(r3Sym, "D", rCur(), lookahead=LA)
+[p3, p3p, p3t] = request.security(r3Sym, "D", rPrv(), lookahead=LA)
+[h3, h3p, h3t] = request.security(r3Sym, "60", r3Nest())
+[c9, c9p, c9t] = request.security(r9Sym, "D", rCur(), lookahead=LA)
+[p9, p9p, p9t] = request.security(r9Sym, "D", rPrv(), lookahead=LA)
+[h9, h9p, h9t] = request.security(r9Sym, "60", r9Nest())
+[cR, cRt] = request.security(refSym, "D", refCur(), lookahead=LA)
+[pR, pRt] = request.security(refSym, "D", refPrv(), lookahead=LA)
+[hR, hRt] = request.security(refSym, "60", refNest())
+
+useN(t) => isDaily and not na(t)
+useC(t) => not na(t) and (t <= time_close or (barstate.islast and timenow >= t))
+pickF(float h, float c, float p, int ht, int ct) => useN(ht) ? h : useC(ct) ? c : p
+pickI(int h, int c, int p, int ht, int ct) => useN(ht) ? h : useC(ct) ? c : p
+
+vix   = pickF(hV, cV, pV, hTc, cTc)
+vEma  = pickF(hE, cE, pE, hTc, cTc)
+vPct  = pickF(hP, cP, pP, hTc, cTc)
+lvHi  = pickF(hHi, cHi, pHi, hTc, cTc)
+lvLo  = pickF(hLo, cLo, pLo, hTc, cTc)
+vT    = pickI(hT, cT, pT, hTc, cTc)
+r3    = pickF(h3, c3, p3, h3t, c3t)
+r3p   = pickF(h3p, c3p, p3p, h3t, c3t)
+r9    = pickF(h9, c9, p9, h9t, c9t)
+refC  = pickF(hR, cR, pR, hRt, cRt)
+
+// ───────────────────────── State ─────────────────────────
+lvl    = na(vPct) ? "" : vPct > hiPct ? "HIGH" : vPct < loPct ? "LOW" : "NORMAL"
+rising = not na(vix) and not na(vEma) and vix > vEma
+state  = lvl == "" ? "" : lvl + (rising ? " & RISING" : " & FALLING")
+term   = na(r3) ? "" : r3 >= bwLvl ? "BACKWARDATION" : r3 < calmLv ? "CALM" : "NORMAL"
+dayAdv = not na(vT) and vT != nz(vT[1])
+prevState = bar_index == 0 ? "" : state[1]
+changed = dayAdv and state != prevState and prevState != "" and state != ""
+d4      = dayAdv and not na(r3) and not na(r3p) and r3 < bwLvl and r3p >= bwLvl
+bwStart = dayAdv and not na(r3) and not na(r3p) and r3 >= bwLvl and r3p < bwLvl
+calmSt  = dayAdv and not na(r3) and not na(r3p) and r3 < calmLv and r3p >= calmLv
+tested  = emaLen == 20 and look == 252 and hiPct == 80 and loPct == 20 and bwLvl == 1.0 and calmLv == 0.85 and vixSym == "CBOE:VIX"
+custom  = tested ? "" : "\nCUSTOM SETTINGS or non-VIX index: the tested figures may not apply."
+sCol(string s) => str.startswith(s, "HIGH & RISING") ? colHR : str.startswith(s, "HIGH") ? colHi : str.startswith(s, "LOW") ? colLo : colNo
+
+// Daily 1x expected move of the index (SPX points and %), from the same completed close
+emPct = na(vix) ? na : vix / math.sqrt(252)
+emPts = na(refC) or na(emPct) ? na : refC * emPct / 100
+
+// ───────────────────────── Explanations (Study 6 numbers, SPX 2009-2026) ─────────────────────────
+desc(string s) =>
+    switch s
+        "LOW & FALLING"    => "LOW & FALLING: VIX in the bottom 20% of its past year and below its 20-day EMA. Calmest state (27% of days): next 20 days ran ~0.7x normal volatility. SPX 5-day returns slightly below normal (-0.14%, t -2.1). SPX closed below its -1x expected move on 6% of days (low touched it 12%)."
+        "LOW & RISING"     => "LOW & RISING: VIX cheap but turning up. Next 20 days ~0.8x normal volatility. SPX closed below -1x on 7% of days (touched 14%)."
+        "NORMAL & FALLING" => "NORMAL & FALLING: VIX mid-range and easing. Next 20 days ~0.9x normal volatility. SPX closed below -1x on 7% of days (touched 14%); below -1.5x on 2%."
+        "NORMAL & RISING"  => "NORMAL & RISING: VIX mid-range and climbing. Volatility near normal (0.94x) but breaks get more common: SPX closed below -1x on 11% of days (touched 20%), below -1.5x on 5% (touched 8%)."
+        "HIGH & FALLING"   => "HIGH & FALLING: VIX in the top 20% of its past year but back below its 20-day EMA: the spike is fading. Volatility still ~1.4x normal, but option premium was the richest of any state (VIX beat the next 20 days' realised vol by 4.6 pts). SPX closed below -1x on 12% of days (touched 21%), below -1.5x on 3.5% (touched 7.5%)."
+        "HIGH & RISING"    => "HIGH & RISING: VIX in the top 20% of its past year and still above its 20-day EMA. Riskiest state: next 20 days ~1.5x normal volatility; premium least reliable (VIX beat realised vol on 78% of days vs 84% overall). SPX closed below -1x on 16% of days (touched 25%), below -1.5x on 8% (touched 13%)."
+        => "Not enough history yet."
+nextFor(string s) =>
+    switch s
+        "LOW & FALLING"    => "Options are cheap: favour buying options / debit spreads for directional ideas. Short puts at -1x have rarely closed in the money, but credits are small. Don't lean long on strength alone."
+        "LOW & RISING"     => "Volatility waking up from a low base: keep normal size, don't sell very close strikes."
+        "NORMAL & FALLING" => "Normal conditions: standard size; -1x to -1.25x is a common distance for short puts."
+        "NORMAL & RISING"  => "Stress building: trim size, move short strikes out to -1.5x, prefer defined risk."
+        "HIGH & FALLING"   => "Best-paid premium of any state, swings still large: sell premium with defined risk at -1.5x or wider; size for 1.4x normal moves. Pair with ES Bias D4 / Global Regime DIP BUY for longs."
+        "HIGH & RISING"    => "Size down. Use -1.5x to -2x for short strikes, defined risk only; avoid selling into a still-rising VIX. Wait for VIX to close back below its 20-day EMA (HIGH & FALLING)."
+        => ""
+shortNext(string s) =>
+    switch s
+        "LOW & FALLING"    => "Cheap options; small credits; normal size."
+        "LOW & RISING"     => "Vol waking up; avoid very close strikes."
+        "NORMAL & FALLING" => "Normal: -1x to -1.25x for short puts."
+        "NORMAL & RISING"  => "Trim size; short strikes at -1.5x."
+        "HIGH & FALLING"   => "Spike fading: best premium, -1.5x+ strikes."
+        "HIGH & RISING"    => "Size down; -1.5x to -2x; wait for VIX < EMA."
+        => ""
+termTxt(string t) =>
+    switch t
+        "BACKWARDATION" => "VIX/VIX3M at or above " + str.tostring(bwLvl, "#.00") + ": near-term fear above longer-term. Next 20 days ~1.75x normal volatility; SPX bounce-prone (+0.6% vs normal over 5 days) with big swings both ways. -1x was closed through on 16% (down) / 18% (up) of days."
+        "CALM"          => "VIX/VIX3M below " + str.tostring(calmLv, "#.00") + ": calm, complacent. Next 20 days ~0.7x normal volatility; SPX 5-day returns below normal (-0.2%, t -3.0). Little upside edge."
+        "NORMAL"        => "VIX/VIX3M between " + str.tostring(calmLv, "#.00") + " and " + str.tostring(bwLvl, "#.00") + ": normal upward-sloping term structure."
+        => ""
+r9Txt = na(r9) ? "" : r9 > 1 ? "VIX9D above VIX: near-term stress (next 20 days ~1.3x normal vol). Very short-dated options are priced richer than 1-month." : r9 < 0.85 ? "VIX9D well below VIX: near-term calm. SPX 5-day returns ran below normal (-0.36%, t -2.4; 2022-26 only, watch)." : "VIX9D close to VIX: no unusual near-term stress."
+
+// ───────────────────────── Card §B gate (decision D2: the card's fixed bands are the gate) ─────────────────────────
+band   = na(vix) ? "" : vix < bandLo ? "LOW/NORMAL" : vix <= bandHi ? "ELEVATED" : "SPIKING"
+bwNow  = not na(r3) and r3 >= bwLvl
+bandRange = band == "LOW/NORMAL" ? "< " + str.tostring(bandLo, "#") : band == "ELEVATED" ? str.tostring(bandLo, "#") + "-" + str.tostring(bandHi, "#") : "> " + str.tostring(bandHi, "#")
+gateShort = bwNow ? "no new short premium (Rule 3)" : band == "LOW/NORMAL" ? "sellers: thin premium" : band == "ELEVATED" ? "sellers: rich credit" : "sellers: small only"
+gateTip(string b, bool bw) =>
+    (bw ? "BACKWARDATION (VIX at or above VIX3M): Rule 3, no new short premium unless the card calls for it (card 2.5's spike fade). Stand down on new longs (§B tail-window flag).\n\n" : "Contango (VIX below VIX3M): term structure normal; §B green light.\n\n") + (b == "LOW/NORMAL" ? "VIX < " + str.tostring(bandLo, "#") + " (§B low/normal): long premium cheap; credit spreads collect little." : b == "ELEVATED" ? "VIX " + str.tostring(bandLo, "#") + "-" + str.tostring(bandHi, "#") + " (§B elevated): rich credit, favourable for sellers; overpaying for long premium." : "VIX > " + str.tostring(bandHi, "#") + " (§B spiking): rich credit but gap and path risk high, small size only; stand down on longs.") + "\n\nThese are the playbook's fixed bands (_market-regime-filter.md §B). The percentile state underneath is Study 6 context: it forecasts swing size, not direction."
+bandPrev = band[1]
+bandChg  = dayAdv and band != bandPrev and bandPrev != "" and band != ""
+bwChg    = dayAdv and bwNow != bwNow[1]
+
+// ───────────────────────── Pane drawing ─────────────────────────
+vixLive = request.security(vixSym, timeframe.period, close)
+stColNow = sCol(state)
+plot(showVix ? vixLive : na, "VIX", stColNow, 2)
+plot(showEma ? vEma : na, "VIX 20-day EMA", color.new(color.white, 40), 1)
+plot(showPct ? lvHi : na, "HIGH level (80th pct)", color.new(colHi, 40), 1, plot.style_stepline)
+plot(showPct ? lvLo : na, "LOW level (20th pct)", color.new(colLo, 40), 1, plot.style_stepline)
+plot(showBand ? bandLo : na, "Card band 18", color.new(color.yellow, 50), 1, plot.style_circles)
+plot(showBand ? bandHi : na, "Card band 28", color.new(color.red, 40), 1, plot.style_circles)
+bgcolor(showBg and term == "BACKWARDATION" ? color.new(color.orange, 85) : showBg and term == "CALM" ? color.new(color.aqua, 90) : na, title="Term structure tint")
+
+if showSt and changed
+    label.new(bar_index, vixLive, state, style=label.style_label_down, color=color.new(sCol(state), 10), textcolor=color.white, size=size.tiny, tooltip="Vol state changed: " + prevState + " → " + state + "\n" + desc(state) + "\nNext: " + nextFor(state) + custom)
+if showD4 and d4
+    label.new(bar_index, vixLive, "panic ending", style=label.style_label_up, color=color.new(color.green, 0), textcolor=color.white, size=size.tiny, tooltip="PANIC ENDING (D4): VIX closed back below VIX3M after being above it. Study 3: SPX +0.75% over 5 days, +1.09% over 10 (n=108).\nContext, not a card trigger (decision D4): no card uses it yet. Term structure is back in contango, so Rule 3 no longer blocks short premium; check the card you are trading.")
+if showBw and bwStart
+    label.new(bar_index, vixLive, "backwardation", style=label.style_label_down, color=color.new(color.orange, 0), textcolor=color.white, size=size.tiny, tooltip="BACKWARDATION STARTS: VIX closed above VIX3M. " + termTxt("BACKWARDATION") + "\nNext: size down, widen strikes; shorts get squeezed in bounces. Watch for 'panic ending' (back below 1).")
+if showCalm and calmSt
+    label.new(bar_index, vixLive, "calm", style=label.style_label_up, color=color.new(color.aqua, 20), textcolor=color.white, size=size.tiny, tooltip="CALM REGIME STARTS: " + termTxt("CALM") + "\nNext: don't lean long on strength alone; options are cheap.")
+
+// ───────────────────────── Status box ─────────────────────────
+var table vbox = na
+if barstate.islast and boxPos != "Off"
+    if not na(vbox)
+        vbox.delete()
+    pos = switch boxPos
+        "Top left"     => position.top_left
+        "Bottom right" => position.bottom_right
+        "Bottom left"  => position.bottom_left
+        => position.top_right
+    tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+    vbox := table.new(pos, 1, compact ? 3 : 6, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(stColNow, 40))
+    asOf = na(vT) ? "-" : str.format_time(vT, "MMM dd", "America/New_York")
+    head = "VOL: " + (state == "" ? "warming up" : state) + " · VIX " + str.tostring(vix, "#.0") + " (" + str.tostring(vPct, "#") + " pct)" + (term == "BACKWARDATION" ? " · BACKWARDATION" : term == "CALM" ? " · calm curve" : "")
+    numbers = "VIX " + str.tostring(vix, "#.00") + " vs 20-day EMA " + str.tostring(vEma, "#.00") + (rising ? " (rising)" : " (falling)") + " · percentile " + str.tostring(vPct, "#") + " (HIGH above " + str.tostring(lvHi, "#.0") + ", LOW below " + str.tostring(lvLo, "#.0") + ")\nVIX/VIX3M " + str.tostring(r3, "#.000") + " · VIX9D/VIX " + str.tostring(r9, "#.000") + "\n1-day expected move (1x): ±" + str.tostring(emPct, "#.00") + "% = ±" + str.tostring(emPts, "#") + " index points (as of " + asOf + " close)"
+    tip = desc(state) + "\nNext: " + nextFor(state) + "\n\nTerm structure: " + termTxt(term) + (r9Txt == "" ? "" : "\nNear term: " + r9Txt) + "\n\n" + numbers + "\n\nNot a direction signal: VIX trend did not predict SPX returns (Study 6). Use it for size, strike distance and whether premium is well paid." + custom
+    gHead = "§B: VIX " + str.tostring(vix, "#.0") + " " + band + " (" + bandRange + ") · " + (bwNow ? "BACKWARDATION" : "contango") + " → " + gateShort
+    gCol = bwNow ? color.orange : band == "SPIKING" ? color.red : band == "ELEVATED" ? color.yellow : color.teal
+    vbox.cell(0, 0, gHead, text_color=gCol, text_size=tsz, text_halign=text.align_left, tooltip=gateTip(band, bwNow))
+    if compact
+        vbox.cell(0, 1, head, text_color=stColNow, text_size=tsz, text_halign=text.align_left, tooltip=tip)
+        vbox.cell(0, 2, "1-day move ±" + str.tostring(emPct, "#.00") + "% (±" + str.tostring(emPts, "#") + ") · " + shortNext(state), text_color=color.new(color.white, 20), text_size=tsz, text_halign=text.align_left, tooltip="Next: " + nextFor(state))
+    else
+        vbox.cell(0, 1, head, text_color=stColNow, text_size=tsz, text_halign=text.align_left, tooltip=tip)
+        vbox.cell(0, 2, "VIX/VIX3M " + str.tostring(r3, "#.000") + " · VIX9D/VIX " + str.tostring(r9, "#.000"), text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip=termTxt(term) + (r9Txt == "" ? "" : "\n" + r9Txt))
+        vbox.cell(0, 3, "1-day expected move ±" + str.tostring(emPct, "#.00") + "% = ±" + str.tostring(emPts, "#") + " pts (as of " + asOf + ")", text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip="1x = VIX / sqrt(252). SPX closed beyond it on 18.5% of days (normal theory says 32%): VIX usually overstates the daily move. A typical day moves 0.46x.")
+        vbox.cell(0, 4, "Next: " + nextFor(state), text_color=color.new(color.white, 15), text_size=tsz, text_halign=text.align_left, tooltip=desc(state))
+        vbox.cell(0, 5, "Volatility state, not direction (Study 6)", text_color=color.new(color.white, 50), text_size=tsz, text_halign=text.align_left, tooltip="VIX trend and level did not predict SPX returns; they predict how big the swings are.")
+
+// ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
+alertcondition(changed, "Vol state changed", "VOL REGIME: the volatility state changed (LOW / NORMAL / HIGH, rising / falling). Open the pane and hover the label for what it means for size and strikes.")
+alertcondition(changed and state == "HIGH & RISING", "HIGH & RISING starts", "VOL REGIME: HIGH & RISING. Riskiest state: next 20 days ~1.5x normal volatility, premium least reliable. Size down; short strikes at -1.5x to -2x, defined risk only.")
+alertcondition(changed and state == "HIGH & FALLING", "Spike fading (HIGH & FALLING)", "VOL REGIME: HIGH & FALLING. VIX back below its 20-day EMA from a high level: spike fading. Best-paid premium of any state; swings still ~1.4x normal. Defined risk at -1.5x or wider.")
+alertcondition(d4, "Panic ending (VIX back below VIX3M)", "VOL REGIME: VIX closed back below VIX3M (tested D4). SPX historically +0.75% over 5 days, +1.09% over 10. Context, not a card trigger: contango again, so Rule 3 no longer blocks short premium; check your card.")
+alertcondition(bandChg, "Card §B band changed (18 / 28)", "VOL REGIME: VIX moved into a new playbook §B band (below 18 / 18-28 / above 28). Open the pane: the top line says what it means for credit spreads and longs.")
+alertcondition(bwChg, "Term structure flipped (Rule 3)", "VOL REGIME: VIX/VIX3M crossed 1. Backwardation = no new short premium (Rule 3) unless the card calls for it; contango = Rule 3 lifted.")
+alertcondition(bwStart, "Backwardation starts", "VOL REGIME: VIX closed above VIX3M (backwardation). ~1.75x normal volatility, bounce-prone. Size down, widen strikes.")
+alertcondition(calmSt, "Calm regime starts", "VOL REGIME: VIX/VIX3M fell below the calm level. Low volatility, low upside edge; options cheap.")

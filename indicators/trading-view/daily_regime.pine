@@ -1,0 +1,320 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// ES Daily Bias (S&P signals)  ·  v3.2  ·  2026-11-28 (signals labelled context, not card triggers: decision D4)
+// Tested daily long AND short bias signals for ES / S&P 500 (SPX data, Dec 2008 - Nov 2026).
+// Works on daily and intraday charts. Always uses the latest COMPLETED cash close (no lookahead).
+// Research: Notion > Trading > Research > "ES Lead-Lag & Reversal Studies (Nov 2026)"
+//
+// States (top one that applies wins)
+//   BULLISH BIAS   D2 3 down closes above 200d (+0.51%/5d) · D4 VIX/VIX3M back below 1 (+0.75%/5d)
+//                  · D1 RSI(2)<10 above 200d (+0.38%/5d). Baseline ≈ +0.2-0.26%/5d.
+//   BEARISH TILT   S1 RSI(2)>90 below 200d: -0.63%/5d vs normal (t -2.1). Rallies in downtrends stall.
+//   HIGH-VOL       VIX >= VIX3M: historically +0.87%/5d (bounce-prone) but 2x normal volatility.
+//   CALM           VIX/VIX3M < 0.85: +0.05%/5d vs +0.26% normal (t -4.1), low volatility.
+//   NEUTRAL        none of the above.
+// Watch (shown, not counted): S2 3 up closes below 200d, S3 SPX 20d high while VIX rises,
+//   D3 VIX spike unwind, D5 SPX 20d low with HYG holding.
+// Trend direction for any asset lives in the separate "Global Regime" indicator.
+// All signal rules are settings; values other than the tested defaults show a "custom settings" warning.
+// CONTEXT, NOT A CARD TRIGGER (decision D4): no playbook card trades these signals on their own.
+//   D1/D2 are part of card 1.6's trigger (Paper; Study B tested the full card rule). D4 relates to card 2.5's fade.
+// Hover any label or the box for an explanation. Alerts: "Once per bar close".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("ES Daily Bias (S&P signals)", shorttitle="ES Bias", overlay=true, max_labels_count=500)
+
+// ───────────────────────── Inputs ─────────────────────────
+spxSym   = input.symbol("SP:SPX", "S&P 500 index", group="Data", display=display.none)
+vixSym   = input.symbol("CBOE:VIX", "VIX", group="Data", display=display.none)
+ratioSym = input.string("CBOE:VIX/CBOE:VIX3M", "VIX / VIX3M ratio", group="Data", display=display.none)
+hygSym   = input.symbol("AMEX:HYG", "High-yield credit (HYG)", group="Data", display=display.none)
+
+holdDays  = input.int(5, "Bias length for D1, D2, S1 and watch signals (sessions)", minval=1, maxval=20, tooltip="The study measured the next 5 sessions. D1/D2/S1 effects fade by 10 days.", group="Signals", display=display.none)
+d4Days    = input.int(10, "Bias length for D4 (sessions)", minval=1, maxval=20, tooltip="VIX/VIX3M back below 1 kept working out to 10 sessions.", group="Signals", display=display.none)
+calmLvl   = input.float(0.85, "Calm regime: VIX/VIX3M below", step=0.01, group="Signals", display=display.none)
+useD1 = input.bool(true, "D1  RSI oversold in uptrend", inline="on1", group="Signals", display=display.none)
+useD2 = input.bool(true, "D2  down streak in uptrend", inline="on1", group="Signals", display=display.none)
+useD4 = input.bool(true, "D4  VIX/VIX3M back below high-vol line", inline="on2", group="Signals", display=display.none)
+useS1 = input.bool(true, "S1  RSI overbought in downtrend", inline="on2", group="Signals", display=display.none)
+showWatch = input.bool(true, "Show watch signals (S2, S3, D3, D5)", tooltip="Promising but not proven (t below 2). Shown as gray '?' labels; they never change the state.", group="Signals", display=display.none)
+useS2 = input.bool(true, "S2?  up streak in downtrend", inline="w1", group="Signals", display=display.none)
+useS3 = input.bool(true, "S3?  20d high + VIX up", inline="w1", group="Signals", display=display.none)
+useD3 = input.bool(true, "D3?  VIX spike unwind", inline="w2", group="Signals", display=display.none)
+useD5 = input.bool(true, "D5?  SPX 20d low, HYG not", inline="w2", group="Signals", tooltip="Each watch signal can be hidden on its own. The master switch above hides all four.", display=display.none)
+
+// Signal rules. Tested values in brackets; change them and the quoted stats no longer apply (the box says so).
+trendLen = input.int(200, "Trend filter: SMA length [200]", minval=20, maxval=400, tooltip="SPX above this average = uptrend (D1/D2 allowed), below = downtrend (S1/S2 allowed).", group="Signal rules (tested defaults)", display=display.none)
+rsiLen   = input.int(2, "RSI length [2]", minval=2, maxval=14, group="Signal rules (tested defaults)", display=display.none)
+rsiLo    = input.float(10, "D1 oversold: RSI below [10]", minval=1, maxval=40, group="Signal rules (tested defaults)", display=display.none)
+rsiHi    = input.float(90, "S1 overbought: RSI above [90]", minval=60, maxval=99, group="Signal rules (tested defaults)", display=display.none)
+streak   = input.int(3, "D2 / S2 streak: closes in a row [3]", minval=2, maxval=6, group="Signal rules (tested defaults)", display=display.none)
+extLook  = input.int(20, "D5 / S3 lookback: N-day low / high [20]", minval=5, maxval=60, group="Signal rules (tested defaults)", display=display.none)
+spikePct = input.float(20, "D3 VIX spike: % above its average [20]", minval=5, maxval=60, group="Signal rules (tested defaults)", display=display.none)
+spikeAvg = input.int(10, "D3 VIX average length [10]", minval=3, maxval=30, group="Signal rules (tested defaults)", display=display.none)
+hvLvl    = input.float(1.0, "High-vol line: VIX/VIX3M at or above [1.00]", step=0.01, minval=0.8, maxval=1.3, tooltip="Also the line D4 must cross back below.", group="Signal rules (tested defaults)", display=display.none)
+hygBuf   = input.float(0.2, "D5 credit check: HYG % above its N-day low [0.2]", step=0.1, minval=0, maxval=3, group="Signal rules (tested defaults)", display=display.none)
+
+boxPos  = input.string("Bottom right", "Status box", options=["Bottom right", "Bottom center", "Top center", "Top left", "Middle right", "Off"], tooltip="Tip: move Volume to its own pane; a volume overlay covers the bottom of the chart and blocks the box's hover.", group="Display", display=display.none)
+boxSize = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+compact = input.bool(true, "Compact box (2 lines)", tooltip="2-line summary; hover it for the full explanation. Turn off for the full box.", group="Display", display=display.none)
+showBg  = input.bool(true, "Tint background by state", group="Display", display=display.none)
+bgTin   = input.int(90, "Background transparency (daily charts; intraday is 5 lighter)", minval=50, maxval=98, group="Display", display=display.none)
+
+// ───────────────────────── Daily data (always the latest COMPLETED daily close) ─────────────────────────
+// v2.1 fix: ES bars start the evening before (18:00), so a plain daily request lined up each ES bar with the
+// PREVIOUS cash session (the daily chart ran one day late). Now:
+//   intraday: use today's cash close only once the chart bar has closed at/after it; otherwise the prior close.
+//   daily:    read the last 4-hour cash bar inside each ES daily bar, so the ES bar gets that day's cash close.
+isDaily = timeframe.isdaily
+LA = barmerge.lookahead_on
+
+spxCur() =>
+    c     = close
+    up    = c > ta.sma(c, trendLen)
+    r2    = ta.rsi(c, rsiLen)
+    dnN   = math.sum(c < c[1] ? 1 : 0, streak) == streak
+    upN   = math.sum(c > c[1] ? 1 : 0, streak) == streak
+    d1    = up and r2 < rsiLo
+    d2    = up and dnN
+    s1    = not up and r2 > rsiHi
+    s2    = not up and upN
+    low20 = c <= ta.lowest(c, extLook)
+    hi20  = c >= ta.highest(c, extLook)
+    [d1, d2, s1, s2, low20, hi20, up, r2, time, time_close]
+spxPrv() =>
+    [a, b, c, d, e, f, g, h, i, j] = spxCur()
+    [a[1], b[1], c[1], d[1], e[1], f[1], g[1], h[1], i[1], j[1]]
+spxNest() =>
+    [a, b, c, d, e, f, g, h, i, j] = request.security(spxSym, "D", spxCur(), lookahead=LA)
+    [a, b, c, d, e, f, g, h, i, j]
+
+vixCur() =>
+    v     = close
+    v10   = ta.sma(v, spikeAvg)
+    spike = ta.highest(v >= (1 + spikePct / 100) * v10 ? 1 : 0, 5)
+    d3    = spike[1] == 1 and v < v10 and v[1] >= v10[1]
+    [d3, v > v[1], time_close]
+vixPrv() =>
+    [a, b, c] = vixCur()
+    [a[1], b[1], c[1]]
+vixNest() =>
+    [a, b, c] = request.security(vixSym, "D", vixCur(), lookahead=LA)
+    [a, b, c]
+
+ratioCur() =>
+    r = close
+    [r < hvLvl and r[1] >= hvLvl, r, r[1], time_close]
+ratioPrv() =>
+    [a, b, c, d] = ratioCur()
+    [a[1], b[1], c[1], d[1]]
+ratioNest() =>
+    [a, b, c, d] = request.security(ratioSym, "D", ratioCur(), lookahead=LA)
+    [a, b, c, d]
+
+hygCur() =>
+    h = close
+    [h > ta.lowest(h, extLook) * (1 + hygBuf / 100), time_close]
+hygPrv() =>
+    [a, b] = hygCur()
+    [a[1], b[1]]
+hygNest() =>
+    [a, b] = request.security(hygSym, "D", hygCur(), lookahead=LA)
+    [a, b]
+
+// Intraday candidates: today's daily bar (final values) and the one before it.
+[cD1, cD2, cS1, cS2, cL20, cH20, cUp, cR2, cT, cTc] = request.security(spxSym, "D", spxCur(), lookahead=LA)
+[pD1, pD2, pS1, pS2, pL20, pH20, pUp, pR2, pT, pTc] = request.security(spxSym, "D", spxPrv(), lookahead=LA)
+[cD3, cVu, cVtc] = request.security(vixSym, "D", vixCur(), lookahead=LA)
+[pD3, pVu, pVtc] = request.security(vixSym, "D", vixPrv(), lookahead=LA)
+[cD4, cR, cRp, cRtc] = request.security(ratioSym, "D", ratioCur(), lookahead=LA)
+[pD4, pR, pRp, pRtc] = request.security(ratioSym, "D", ratioPrv(), lookahead=LA)
+[cHy, cHtc] = request.security(hygSym, "D", hygCur(), lookahead=LA)
+[pHy, pHtc] = request.security(hygSym, "D", hygPrv(), lookahead=LA)
+// Daily-chart candidates: the cash day that closes inside this ES daily bar.
+[nD1, nD2, nS1, nS2, nL20, nH20, nUp, nR2, nT, nTc] = request.security(spxSym, "240", spxNest())
+[nD3, nVu, nVtc] = request.security(vixSym, "240", vixNest())
+[nD4, nR, nRp, nRtc] = request.security(ratioSym, "240", ratioNest())
+[nHy, nHtc] = request.security(hygSym, "240", hygNest())
+// Same read on 60-minute cash bars: covers short sessions (half days) that have no 4-hour bar inside the ES bar.
+[hD1, hD2, hS1, hS2, hL20, hH20, hUp, hR2, hT, hTc] = request.security(spxSym, "60", spxNest())
+[hD3, hVu, hVtc] = request.security(vixSym, "60", vixNest())
+[hD4, hR, hRp, hRtc] = request.security(ratioSym, "60", ratioNest())
+[hHy, hHtc] = request.security(hygSym, "60", hygNest())
+
+// Use a source's "today" values only once that cash session has closed by the end of this chart bar
+// (or, on the latest bar, once the clock is past the cash close: covers early-close half days).
+// Daily chart: prefer the 60-minute read (latest day), then the 4-hour read, then the plain request.
+useN(t) => isDaily and not na(t)
+useC(t) => not na(t) and (t <= time_close or (barstate.islast and timenow >= t))
+pickB(bool h, bool n, bool c, bool p, int ht, int nt, int ct) => useN(ht) ? h : useN(nt) ? n : useC(ct) ? c : p
+pickF(float h, float n, float c, float p, int ht, int nt, int ct) => useN(ht) ? h : useN(nt) ? n : useC(ct) ? c : p
+pickI(int h, int n, int c, int p, int ht, int nt, int ct) => useN(ht) ? h : useN(nt) ? n : useC(ct) ? c : p
+
+d1    = pickB(hD1, nD1, cD1, pD1, hTc, nTc, cTc)
+d2    = pickB(hD2, nD2, cD2, pD2, hTc, nTc, cTc)
+s1    = pickB(hS1, nS1, cS1, pS1, hTc, nTc, cTc)
+s2    = pickB(hS2, nS2, cS2, pS2, hTc, nTc, cTc)
+low20 = pickB(hL20, nL20, cL20, pL20, hTc, nTc, cTc)
+hi20  = pickB(hH20, nH20, cH20, pH20, hTc, nTc, cTc)
+spxUp = pickB(hUp, nUp, cUp, pUp, hTc, nTc, cTc)
+rsi2  = pickF(hR2, nR2, cR2, pR2, hTc, nTc, cTc)
+dTime = pickI(hT, nT, cT, pT, hTc, nTc, cTc)
+d3        = pickB(hD3, nD3, cD3, pD3, hVtc, nVtc, cVtc)
+vixUp     = pickB(hVu, nVu, cVu, pVu, hVtc, nVtc, cVtc)
+d4        = pickB(hD4, nD4, cD4, pD4, hRtc, nRtc, cRtc)
+ratio     = pickF(hR, nR, cR, pR, hRtc, nRtc, cRtc)
+ratioPrev = pickF(hRp, nRp, cRp, pRp, hRtc, nRtc, cRtc)
+hygOk     = pickB(hHy, nHy, cHy, pHy, hHtc, nHtc, cHtc)
+d5 = low20 and hygOk
+s3 = hi20 and vixUp
+
+// ───────────────────────── Sessions since each signal ─────────────────────────
+dayAdv = not na(dTime) and dTime != nz(dTime[1])
+step(bool sig, int bs) => sig ? 0 : na(bs) ? na : bs + 1
+var int bD1 = na
+var int bD2 = na
+var int bD3 = na
+var int bD4 = na
+var int bD5 = na
+var int bS1 = na
+var int bS2 = na
+var int bS3 = na
+var int tD1 = na
+var int tD2 = na
+var int tD4 = na
+var int tS1 = na
+if dayAdv
+    bD1 := step(d1, bD1), bD2 := step(d2, bD2), bD3 := step(d3, bD3), bD4 := step(d4, bD4), bD5 := step(d5, bD5)
+    bS1 := step(s1, bS1), bS2 := step(s2, bS2), bS3 := step(s3, bS3)
+    tD1 := d1 ? dTime : tD1, tD2 := d2 ? dTime : tD2, tD4 := d4 ? dTime : tD4, tS1 := s1 ? dTime : tS1
+
+dayN(int bs) => na(bs) ? na : isDaily ? bs : bs + 1
+isOn(int bs, int len) => not na(bs) and dayN(bs) <= len
+
+onD1 = useD1 and isOn(bD1, holdDays), onD2 = useD2 and isOn(bD2, holdDays), onD4 = useD4 and isOn(bD4, d4Days), onS1 = useS1 and isOn(bS1, holdDays)
+onW  = showWatch and ((useS2 and isOn(bS2, holdDays)) or (useS3 and isOn(bS3, holdDays)) or (useD3 and isOn(bD3, holdDays)) or (useD5 and isOn(bD5, holdDays)))
+bull   = onD1 or onD2 or onD4
+bear   = onS1
+hiVol  = not na(ratio) and ratio >= hvLvl
+calm   = not na(ratio) and ratio < calmLvl
+
+state = bull and bear ? "MIXED" : bull ? "BULLISH BIAS" : bear ? "BEARISH TILT" : hiVol ? "HIGH-VOL, BOUNCE-PRONE" : calm ? "CALM / LOW EDGE" : "NEUTRAL"
+tested = trendLen == 200 and rsiLen == 2 and rsiLo == 10 and rsiHi == 90 and streak == 3 and extLook == 20 and spikePct == 20 and spikeAvg == 10 and hvLvl == 1.0 and hygBuf == 0.2 and calmLvl == 0.85 and holdDays == 5 and d4Days == 10
+customNote = tested ? "" : "\nCUSTOM SETTINGS: the % figures quoted come from the tested defaults and may not apply to your values."
+scol  = state == "BULLISH BIAS" ? color.lime : state == "BEARISH TILT" ? color.red : state == "HIGH-VOL, BOUNCE-PRONE" ? color.orange : state == "MIXED" ? color.yellow : state == "CALM / LOW EDGE" ? color.aqua : color.silver
+
+// ───────────────────────── Explanations ─────────────────────────
+desc(string k) =>
+    switch k
+        "D1" => "D1 · RSI(" + str.tostring(rsiLen) + ") < " + str.tostring(rsiLo) + " while SPX is above its " + str.tostring(trendLen) + "-day: sharp selloff inside an uptrend. +0.38% over the next 5 days vs +0.19% normal, 65% up (n=280)."
+        "D2" => "D2 · " + str.tostring(streak) + " down closes in a row while SPX is above its " + str.tostring(trendLen) + "-day. Most stable bullish signal: +0.51% over 5 days, 66% up (n=267, t=4.0)."
+        "D4" => "D4 · VIX/VIX3M closed back below " + str.tostring(hvLvl, "#.00") + " after being above it: panic ending. +0.75% over 5 days, +1.09% over 10 (n=108)."
+        "S1" => "S1 · RSI(" + str.tostring(rsiLen) + ") > " + str.tostring(rsiHi) + " while SPX is below its " + str.tostring(trendLen) + "-day: overbought bounce inside a downtrend. -0.63% over 5 days vs normal (t -2.1, n=74). Rallies tend to stall; roughly flat-to-down on average, not a crash signal."
+        "S2" => "S2 (watch) · " + str.tostring(streak) + " up closes in a row while below the " + str.tostring(trendLen) + "-day. -0.50% vs normal over 5 days, t -1.4 (not proven)."
+        "S3" => "S3 (watch) · SPX closed at a " + str.tostring(extLook) + "-day high while VIX rose: hedging into strength. -0.16% vs normal over 5 days, t -1.5 (small effect)."
+        "D3" => "D3 (watch) · VIX spike unwinding. +0.52% over 5 days, t 1.6 (not proven)."
+        "D5" => "D5 (watch) · SPX at a " + str.tostring(extLook) + "-day low but HYG (credit) holding. +0.52% over 5 days, t 1.9 (nearly passed)."
+        "HV" => "HIGH-VOL · VIX/VIX3M at or above " + str.tostring(hvLvl, "#.00") + " (VIX at or above VIX3M = backwardation). Historically +0.87% over the next 5 days vs +0.26% normal (t 2.6) but with about 2x normal volatility: sharp bounces and sharp drops."
+        "CALM" => "CALM · VIX/VIX3M below " + str.tostring(calmLvl) + ": complacent, low-volatility regime. +0.05% over 5 days vs +0.26% normal (t -4.1, n=1232). Little upside edge; premium is cheap."
+        => ""
+
+nextFor(string st) =>
+    switch st
+        "BULLISH BIAS" => "Context, not a card trigger: no card trades D1/D2/D4 alone. Matching card: 1.6 index pullback (Paper) when its full trigger is met (SPX > 200-day, at a rising 20/50-day, contango); Study B found that full rule beat random entries on modelled spreads. Edge is +0.3-0.8% over 5 days; about 1 in 3 still fall."
+        "BEARISH TILT" => "Context, not a card trigger: rallies in this downtrend tend to stall, so don't chase longs. No card trades S1; a short-DTE call spread card (1.11) is only proposed, and Study I found call spreads at 1.5x the expected move collect almost nothing."
+        "HIGH-VOL, BOUNCE-PRONE" => "Big swings both ways, bounces more likely than not. Smaller size, wider strikes; shorts get squeezed. Look for D4 (back below 1) as the cleaner long signal."
+        "CALM / LOW EDGE" => "Low volatility, little upside edge. Don't lean long on strength alone; option premium is cheap (good for buying, poor for selling far OTM)."
+        "MIXED" => "Bullish and bearish signals both active. No daily edge: trade your intraday plan with normal risk."
+        => "No daily edge. Trade your intraday plan (Key Levels, Trend Breaks)."
+
+shortNext(string st) =>
+    switch st
+        "BULLISH BIAS" => "Context only; card 1.6 (Paper) if its full trigger is met."
+        "BEARISH TILT" => "Context only: don't chase longs."
+        "HIGH-VOL, BOUNCE-PRONE" => "Big swings, bounce-prone: small size, wide strikes."
+        "CALM / LOW EDGE" => "Low vol, little edge: don't lean long on strength."
+        "MIXED" => "Mixed signals: normal intraday plan."
+        => "No daily edge: normal intraday plan."
+
+// ───────────────────────── Daily-chart labels + background ─────────────────────────
+if isDaily
+    if useD4 and d4
+        label.new(bar_index, low, "D4", style=label.style_label_up, color=color.new(color.green, 0), textcolor=color.white, size=size.small, yloc=yloc.belowbar, tooltip=desc("D4") + "\nNext: " + nextFor("BULLISH BIAS"))
+    if useD2 and d2
+        label.new(bar_index, low, "D2", style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, size=size.small, yloc=yloc.belowbar, tooltip=desc("D2") + "\nNext: " + nextFor("BULLISH BIAS"))
+    if useD1 and d1 and not (useD2 and d2)
+        label.new(bar_index, low, "D1", style=label.style_label_up, color=color.new(color.teal, 30), textcolor=color.white, size=size.small, yloc=yloc.belowbar, tooltip=desc("D1") + "\nNext: " + nextFor("BULLISH BIAS"))
+    if useS1 and s1
+        label.new(bar_index, high, "S1", style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.small, yloc=yloc.abovebar, tooltip=desc("S1") + "\nNext: " + nextFor("BEARISH TILT"))
+    if showWatch and useS2 and s2 and not s1
+        label.new(bar_index, high, "S2?", style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, yloc=yloc.abovebar, tooltip=desc("S2") + "\nWatch only: does not change the state.")
+    if showWatch and useS3 and s3
+        label.new(bar_index, high, "S3?", style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, yloc=yloc.abovebar, tooltip=desc("S3") + "\nWatch only: does not change the state.")
+    if showWatch and useD3 and d3 and not d4
+        label.new(bar_index, low, "D3?", style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, yloc=yloc.belowbar, tooltip=desc("D3") + "\nWatch only: does not change the state.")
+    if showWatch and useD5 and d5 and not (d1 or d2)
+        label.new(bar_index, low, "D5?", style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny, yloc=yloc.belowbar, tooltip=desc("D5") + "\nWatch only: does not change the state.")
+
+bgT = isDaily ? bgTin : math.min(bgTin + 5, 98)
+bgcolor(not showBg ? na : state == "BULLISH BIAS" ? color.new(color.green, bgT) : state == "BEARISH TILT" ? color.new(color.red, bgT) : state == "HIGH-VOL, BOUNCE-PRONE" ? color.new(color.orange, bgT + 2) : na, title="Regime background")
+
+// ───────────────────────── Status box ─────────────────────────
+wrap(string txt, int w) =>
+    words = str.split(txt, " ")
+    string out = ""
+    string ln = ""
+    for wd in words
+        if str.length(ln) + str.length(wd) + 1 > w and str.length(ln) > 0
+            out := out + (out == "" ? "" : "\n") + ln
+            ln := wd
+        else
+            ln := ln == "" ? wd : ln + " " + wd
+    out + (out == "" ? "" : "\n") + ln
+
+fmtD(int t) => na(t) ? "-" : str.format_time(t, "MMM dd", "America/New_York")
+item(string k, int bs, int t, int len) => k + " (" + fmtD(t) + ", day " + str.tostring(dayN(bs)) + "/" + str.tostring(len) + ")"
+
+var table rbox = na
+if barstate.islast and boxPos != "Off"
+    if not na(rbox)
+        rbox.delete()
+    pos = switch boxPos
+        "Top left"      => position.top_left
+        "Bottom center" => position.bottom_center
+        "Top center"    => position.top_center
+        "Middle right"  => position.middle_right
+        => position.bottom_right
+    tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+    rbox := table.new(pos, 1, compact ? 2 : 5, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(scol, 40))
+    string act = ""
+    string actTip = ""
+    if onD2
+        act := act + (act == "" ? "" : " · ") + item("D2", bD2, tD2, holdDays), actTip := actTip + desc("D2") + "\n"
+    if onD4
+        act := act + (act == "" ? "" : " · ") + item("D4", bD4, tD4, d4Days), actTip := actTip + desc("D4") + "\n"
+    if onD1
+        act := act + (act == "" ? "" : " · ") + item("D1", bD1, tD1, holdDays), actTip := actTip + desc("D1") + "\n"
+    if onS1
+        act := act + (act == "" ? "" : " · ") + item("S1", bS1, tS1, holdDays), actTip := actTip + desc("S1") + "\n"
+    stateTip = state == "HIGH-VOL, BOUNCE-PRONE" ? desc("HV") : state == "CALM / LOW EDGE" ? desc("CALM") : actTip
+    ctx = "As of " + fmtD(dTime) + " close: SPX " + (spxUp ? "above" : "BELOW") + " " + str.tostring(trendLen) + "d · RSI(" + str.tostring(rsiLen) + ") " + str.tostring(rsi2, "#") + " · VIX/VIX3M " + str.tostring(ratio, "#.000")
+    watch = onW ? "Watch: " + (useS2 and isOn(bS2, holdDays) ? "S2? " : "") + (useS3 and isOn(bS3, holdDays) ? "S3? " : "") + (useD3 and isOn(bD3, holdDays) ? "D3? " : "") + (useD5 and isOn(bD5, holdDays) ? "D5? " : "") : ""
+    legend = "ES Daily Bias: tested S&P signals (SPX 2008-2026)\nBULLISH: " + desc("D2") + "\n" + desc("D4") + "\n" + desc("D1") + "\nBEARISH: " + desc("S1") + "\n" + desc("HV") + "\n" + desc("CALM") + "\nWatch: " + desc("S2") + " " + desc("S3")
+    fullTip = "State: " + state + "\n" + (stateTip == "" ? "" : stateTip + "\n") + "Now: " + ctx + (watch == "" ? "" : "\n" + watch) + "\nNext: " + nextFor(state) + customNote + "\n\n" + legend
+    if compact
+        rbox.cell(0, 0, wrap("ES Bias: " + state + (act == "" ? "" : " · " + act) + (tested ? "" : " · custom settings"), 48), text_color=scol, text_size=tsz, text_halign=text.align_left, tooltip=fullTip)
+        rbox.cell(0, 1, shortNext(state) + (watch == "" ? "" : "  (" + watch + ")"), text_color=color.new(color.white, 20), text_size=tsz, text_halign=text.align_left, tooltip="Next: " + nextFor(state))
+    else
+        rbox.cell(0, 0, "ES Bias: " + state + (tested ? "" : " · custom settings"), text_color=scol, text_size=tsz, text_halign=text.align_left, tooltip=legend)
+        rbox.cell(0, 1, act == "" ? "No active D/S signal" : "Active: " + act, text_color=color.new(color.white, 10), text_size=tsz, text_halign=text.align_left, tooltip=stateTip == "" ? "No tested signal in its window." : stateTip)
+        rbox.cell(0, 2, ctx, text_color=color.new(color.white, 30), text_size=tsz, text_halign=text.align_left, tooltip="SPX vs 200-day decides which signals apply (D1/D2 above it, S1 below it). VIX/VIX3M: >= 1 high-vol, < " + str.tostring(calmLvl) + " calm.")
+        rbox.cell(0, 3, wrap("Next: " + nextFor(state), 64), text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip="What to do with this regime")
+        rbox.cell(0, 4, watch == "" ? "No watch signals" : watch, text_color=color.new(color.white, 45), text_size=tsz, text_halign=text.align_left, tooltip=desc("S2") + "\n" + desc("S3") + "\n" + desc("D3") + "\n" + desc("D5"))
+
+// ───────────────────────── Alerts (fire once per session) ─────────────────────────
+fire(bool sig) => sig and dayAdv
+alertcondition(fire((useD1 and d1) or (useD2 and d2) or (useD4 and d4)), "Bullish signal (D1/D2/D4)", "ES DAILY BIAS: bullish signal fired (D1, D2 or D4). Historically +0.4-0.75% over the next 5 days. Context, not a card trigger: check whether card 1.6's full trigger is met (Paper).")
+alertcondition(fire(useS1 and s1), "Bearish tilt (S1)", "ES DAILY BIAS S1: RSI(2) above 90 while SPX is below its 200-day. Rallies in downtrends tend to stall (-0.63% vs normal over 5 days). Context, not a card trigger: don't chase longs.")
+alertcondition(fire(not na(ratio) and ratio >= hvLvl and nz(ratioPrev) < hvLvl), "High-vol starts (VIX >= VIX3M)", "ES DAILY BIAS: VIX closed above VIX3M. High-volatility regime: historically bounce-prone (+0.87%/5d) but 2x normal swings. Smaller size, wider strikes; shorts get squeezed.")
+alertcondition(fire(useD4 and d4), "D4: VIX/VIX3M back below the high-vol line", "ES DAILY BIAS D4: VIX closed back below VIX3M, panic ending. +0.75% over 5 days, +1.09% over 10 historically. Context, not a card trigger; contango again, so Rule 3 no longer blocks short premium.")
+alertcondition(fire(not na(ratio) and ratio < calmLvl and nz(ratioPrev) >= calmLvl), "Calm regime starts", "ES DAILY BIAS: VIX/VIX3M dropped below the calm level. Low-vol, low-edge regime: returns ~flat over 5 days historically. Don't lean long on strength alone; premium is cheap.")
+alertcondition(fire(showWatch and ((useS2 and s2) or (useS3 and s3) or (useD3 and d3) or (useD5 and d5))), "Watch signals (S2/S3/D3/D5)", "ES DAILY BIAS watch signal (S2, S3, D3 or D5): promising but unproven. Context only.")

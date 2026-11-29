@@ -1,0 +1,10 @@
+# Raw market data stays on the Mac (re-downloadable from TradingView / IBKR)
+data/
+**/data/
+*.csv
+leadlag_data*/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

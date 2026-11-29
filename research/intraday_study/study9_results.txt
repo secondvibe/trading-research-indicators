@@ -1,0 +1,36 @@
+# Study 9: candidate levels on ES 5-minute bars, 2025-05-28 to 2026-11-25 (375 full RTH sessions, back-adjusted)
+
+touch_days_pct = share of sessions where the level was touched in RTH. held_pct = did NOT close through by 0.25 ATR within 30 min.
+bounceN = ES points away from the level in the bounce direction after N min. edge30 = bounce30 minus random levels.
+
+            level  touch_days_pct    n  held_pct  bounce15  bounce30  bounce60  edge30    t   h1   h2      verdict
+  Prior month low             4.3   15      26.7      -3.9       1.8       8.2     1.1  0.2 14.2 -5.4      no edge
+       20-day low             6.9   24      33.3      -3.0       0.9       2.4     0.3  0.1  3.4 -0.4      no edge
+           Random           763.9 2666      33.1       0.5       0.6       1.3     0.0  0.0  0.0  0.0            —
+       Open - ADR            11.5   40      30.0      -0.7       0.6      -1.4    -0.0 -0.0  1.9 -3.3      no edge
+Week-to-date high            30.9  108      32.4      -0.3       0.6       0.7    -0.1 -0.0 -2.1  2.7      no edge
+      PD midpoint            48.1  168      33.3       1.7       0.5       1.2    -0.2 -0.1 -0.1 -0.3      no edge
+           PD VAH            51.9  181      33.1      -0.2       0.2      -0.5    -0.5 -0.3 -1.1  0.2      no edge
+           IB low            56.4  197      29.9      -0.1      -0.1      -1.5    -0.7 -0.6 -0.4 -1.0      no edge
+        Week open            28.9  101      37.6       1.1      -0.1      -3.3    -0.7 -0.3 -0.8 -0.7      no edge
+       5-day high            24.1   84      29.8      -0.9      -0.5      -2.5    -1.1 -0.7 -2.7  1.7      no edge
+           PD VAL            45.0  157      28.7      -0.4      -0.9       0.1    -1.5 -1.0 -3.6  0.6      no edge
+     Open + ADR/2            31.8  111      39.6      -0.5      -1.0      -0.9    -1.6 -1.3 -0.2 -2.9      no edge
+         Pivot S1            38.1  133      36.8      -0.6      -1.0      -1.8    -1.6 -1.0 -1.0 -2.1      no edge
+        5-day low            17.2   60      20.0      -1.9      -1.1       0.8    -1.7 -0.6 -2.5 -1.1      no edge
+          IB high            61.6  215      33.0      -0.7      -1.2      -1.2    -1.9 -2.0 -0.3 -3.3      no edge
+          Pivot P            50.4  176      30.1      -1.0      -1.2      -0.4    -1.9 -1.3 -2.5 -1.2      no edge
+   Prior week low            17.2   60      20.0      -0.8      -1.4      -3.7    -2.0 -0.8 -1.3 -2.5      no edge
+  Prior week high            21.2   74      31.1      -1.0      -1.6      -1.8    -2.2 -1.5 -3.2 -0.3      no edge
+ Week-to-date low            26.1   91      29.7       0.6      -1.8      -2.3    -2.4 -1.0 -4.5 -0.7      no edge
+  PDH (reference)            45.8  160      28.7      -2.2      -2.0      -1.2    -2.6 -2.1 -4.0 -1.2 PASS: breaks
+           PD POC            49.0  171      27.5      -0.9      -2.0      -3.5    -2.6 -1.8 -5.2  0.3      no edge
+         Pivot R1            44.1  154      25.3      -0.9      -2.2      -1.7    -2.8 -2.2 -3.2 -2.5 PASS: breaks
+ Prior month high            11.5   40      30.0      -1.4      -2.3      -6.0    -3.0 -1.0 -5.2  2.5      no edge
+  PDL (reference)            36.7  128      29.7      -0.7      -2.7      -2.2    -3.3 -1.8 -5.4 -1.5      no edge
+       Month open            16.3   57      31.6      -1.2      -2.8      -2.7    -3.4 -1.3 -1.0 -5.3      no edge
+       Open + ADR             5.4   19      52.6      -2.3      -3.2      -3.5    -3.8 -1.4 -8.6 -0.3      no edge
+     Open - ADR/2            35.2  123      24.4      -2.2      -3.3      -2.0    -3.9 -2.1 -7.9  0.1      no edge
+      20-day high            16.6   58      19.0      -2.8      -3.8      -5.9    -4.4 -3.7 -4.7 -4.1 PASS: breaks
+
+Random baseline held 33%, 30-min bounce 0.6 pts (n 2666).

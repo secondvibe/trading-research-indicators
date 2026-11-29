@@ -1,0 +1,562 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Earnings Reaction  ·  v2.2  ·  2026-11-29 (reaction day = first session after the report; live per-stock analysis, live mode, history)
+// After a stock reports, marks the levels that matter and shows what history says about whether the move
+// HOLDS (stays beyond a level) or EXTENDS further.  Two sources of odds, side by side:
+//   THIS STOCK (live)   the script walks through every past report of the symbol on the chart, groups the
+//                       reactions by direction and size (0-2%, 2-5%, 5%+), and measures how often the levels held
+//                       or extended.  Baseline = the same stock's normal (non-earnings) days at the same distance.
+//                       n is always shown; under 15 is flagged "low confidence".
+//   14-STOCK STUDY      fixed odds from Study 11c (14 large caps, 874 reports, 2007-2026) as a cross-check.
+// LIVE MODE (intraday chart, extended hours on): around a report, the move of the current price vs the last
+// regular-session close is treated as a provisional reaction and analysed the same way.  It updates every bar;
+// the real reaction is fixed by the regular-session close.
+//
+// HISTORY: a table of the last N reports (reaction %, EPS vs estimate, move after 1 week, 2 weeks, 1 month,
+// 2 months, and whether the pre-earnings close held 20 days) plus an "E" marker on each past reaction day;
+// hover a marker for the same numbers.  Moves are raw % from the reaction-day close.
+//
+// Legend
+//   White dashed     pre-earnings close: breaking it = the whole earnings gap given back
+//   Grey dotted      50% retrace of the reaction
+//   Teal / orange    reaction-day low / high
+//   Purple dotted    extension target = a further half of the reaction
+// Reaction day = the first session after the report: the same day for a before-open report, the next day for an
+// after-close report.  TradingView already places the report on that bar, so it is used as-is (v2.2 fix).
+// Odds are historical frequencies, not predictions, and not financial advice.
+// Notion: "PEAD & Earnings Reaction — Research Findings".
+// ═══════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Earnings Reaction", shorttitle="Earn Reaction", overlay=true, max_lines_count=60, max_labels_count=60)
+
+// ───────────────────────── Inputs ─────────────────────────
+showDays = input.int(30, "Show levels for (trading days after the reaction)", minval=5, maxval=120, tooltip="Hold odds were measured over 10 and 20 days and mostly fade by 30. Levels disappear after this many days.", group="Levels", display=display.none)
+showPC   = input.bool(true, "Pre-earnings close", group="Levels", display=display.none)
+showHalf = input.bool(true, "50% retrace", group="Levels", display=display.none)
+showExt  = input.bool(true, "Reaction-day high / low", group="Levels", display=display.none)
+showTgt  = input.bool(true, "Extension target (+½ move)", group="Levels", display=display.none)
+lineW    = input.int(2, "Line width", minval=1, maxval=4, group="Levels", display=display.none)
+liveMode = input.string("Auto", "Live mode (pre / after-market)", options=["Auto", "On", "Off"], tooltip="Auto: on an intraday chart, switches on when a report is due within a day or just happened AND price is at least the minimum move away from the last regular-session close. On: always treat the current move as a reaction. Turn extended hours on in the chart settings to see pre / after-market prices.", group="Live mode", display=display.none)
+liveMin  = input.float(1.5, "Live mode: minimum move %", minval=0.1, step=0.5, group="Live mode", display=display.none)
+showHist = input.bool(true, "History table (last reports)", group="History", display=display.none)
+histN    = input.int(8, "Reports in the table", minval=2, maxval=12, group="History", display=display.none)
+histPos  = input.string("Bottom right", "History table position", options=["Bottom right", "Bottom left", "Top left", "Middle left", "Middle right"], group="History", display=display.none)
+showMark = input.bool(true, "E markers on past reaction days (hover for numbers)", tooltip="Markers only appear for reports inside the chart's loaded history; use a daily chart to see several years.", group="History", display=display.none)
+boxPos   = input.string("Top right", "Box position", options=["Top right", "Bottom right", "Top left", "Bottom left", "Middle right", "Off"], group="Display", display=display.none)
+boxSize  = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)
+colPC    = input.color(color.white, "Pre-earnings close", group="Colors", display=display.none)
+colHalf  = input.color(#B0BEC5, "50% retrace", group="Colors", display=display.none)
+colLo    = input.color(#26C6DA, "Reaction low", group="Colors", display=display.none)
+colHi    = input.color(#FFA726, "Reaction high", group="Colors", display=display.none)
+colTgt   = input.color(#CE93D8, "Extension target", group="Colors", display=display.none)
+
+// ───────────────────────── Helpers for the live per-stock analysis ─────────────────────────
+// Share of normal days whose move against you stayed below d% (= how often a level d% away held on a normal day)
+fracBelow(float[] a, float d) =>
+    int c = 0
+    int n = a.size()
+    if n > 0 and not na(d)
+        for i = 0 to n - 1
+            if a.get(i) < d
+                c += 1
+    n > 0 and not na(d) ? float(c) / n : na
+
+f1(float x) => na(x) ? "x" : str.tostring(x, "#.#")
+
+// Word-wrap long box text so the table stays narrow
+wrap(string s, int w) =>
+    string[] words = str.split(s, " ")
+    string out = ""
+    int lineLen = 0
+    for wd in words
+        l = str.length(wd)
+        if lineLen > 0 and lineLen + 1 + l > w
+            out += "\n" + wd
+            lineLen := l
+        else
+            out += (lineLen > 0 ? " " : "") + wd
+            lineLen += (lineLen > 0 ? 1 : 0) + l
+    out
+
+// Aggregate the scored past reactions in one direction and size band; returns one comma-separated record:
+// n, pc10, pc10 normal, pc20, pc20 normal, ext10, ext10 normal, target20, target20 normal, drift20, first time
+aggB(float[] mv, float[] o1, float[] b1, float[] o2, float[] b2, float[] o3, float[] b3, float[] o4, float[] b4, float[] o5, int[] rT, int dir, float lo, float hi) =>
+    float n = 0
+    float s1 = 0
+    float t1 = 0
+    float s2 = 0
+    float t2 = 0
+    float s3 = 0
+    float t3 = 0
+    float s4 = 0
+    float t4 = 0
+    float s5 = 0
+    int   firstT = na
+    sz = mv.size()
+    if sz > 0
+        for i = 0 to sz - 1
+            m = mv.get(i)
+            if not na(o2.get(i)) and not na(o1.get(i)) and math.sign(m) == dir and math.abs(m) >= lo and math.abs(m) < hi
+                n += 1
+                s1 += o1.get(i)
+                t1 += nz(b1.get(i))
+                s2 += o2.get(i)
+                t2 += nz(b2.get(i))
+                s3 += o3.get(i)
+                t3 += nz(b3.get(i))
+                s4 += o4.get(i)
+                t4 += nz(b4.get(i))
+                s5 += o5.get(i)
+                firstT := na(firstT) ? rT.get(i) : math.min(firstT, rT.get(i))
+    n > 0 ? str.tostring(n) + "," + f1(s1 / n * 100) + "," + f1(t1 / n * 100) + "," + f1(s2 / n * 100) + "," + f1(t2 / n * 100) + "," + f1(s3 / n * 100) + "," + f1(t3 / n * 100) + "," + f1(s4 / n * 100) + "," + f1(t4 / n * 100) + "," + f1(s5 / n) + "," + str.tostring(firstT) : "0,x,x,x,x,x,x,x,x,x,x"
+
+// ───────────────────────── Daily earnings logic (runs on daily bars on any chart timeframe) ─────────────────────────
+evt() =>
+    ea = request.earnings(syminfo.tickerid, earnings.actual,   barmerge.gaps_on, ignore_invalid_symbol=true)
+    ee = request.earnings(syminfo.tickerid, earnings.estimate, barmerge.gaps_on, ignore_invalid_symbol=true)
+    lo20 = ta.lowest(low, 20)
+    hi20 = ta.highest(high, 20)
+    lo10 = ta.lowest(low, 10)
+    hi10 = ta.highest(high, 10)
+    c20 = close[20]
+    c10 = close[10]
+    var int lastRep = -1000
+    if not na(ea)
+        lastRep := bar_index
+    // normal-day excursions (windows with no report): % move against / in favour over 10 and 20 days
+    var float[] dn10 = array.new<float>()
+    var float[] up10 = array.new<float>()
+    var float[] dn20 = array.new<float>()
+    var float[] up20 = array.new<float>()
+    var float sumR = 0.0
+    var int   nR = 0
+    if bar_index > 21 and lastRep < bar_index - 23 and c20 > 0
+        dn20.push((c20 - lo20) / c20 * 100)
+        up20.push((hi20 - c20) / c20 * 100)
+        sumR += (close / c20 - 1) * 100
+        nR += 1
+        if dn20.size() > 3000
+            dn20.shift()
+            up20.shift()
+    if bar_index > 11 and lastRep < bar_index - 13 and c10 > 0
+        dn10.push((c10 - lo10) / c10 * 100)
+        up10.push((hi10 - c10) / c10 * 100)
+        if dn10.size() > 3000
+            dn10.shift()
+            up10.shift()
+    // every confirmed reaction and what happened next
+    var int[]   eRb  = array.new<int>()
+    var int[]   eRt  = array.new<int>()
+    var float[] ePCa = array.new<float>()
+    var float[] eHIa = array.new<float>()
+    var float[] eLOa = array.new<float>()
+    var float[] eCRa = array.new<float>()
+    var float[] eMv  = array.new<float>()
+    var float[] eMn  = array.new<float>()
+    var float[] eMx  = array.new<float>()
+    var float[] oPC10 = array.new<float>()
+    var float[] oPC20 = array.new<float>()
+    var float[] oEx10 = array.new<float>()
+    var float[] oTg20 = array.new<float>()
+    var float[] oDr20 = array.new<float>()
+    var float[] bPC10 = array.new<float>()
+    var float[] bPC20 = array.new<float>()
+    var float[] bEx10 = array.new<float>()
+    var float[] bTg20 = array.new<float>()
+    var float[] oR5  = array.new<float>()
+    var float[] oR10 = array.new<float>()
+    var float[] oR21 = array.new<float>()
+    var float[] oR42 = array.new<float>()
+    var float[] eEAa = array.new<float>()
+    var float[] eEEa = array.new<float>()
+    var int firstOpen = 0
+    var bool  pend = false
+    var float g0 = na
+    var float pc0 = na
+    var float h0 = na
+    var float l0 = na
+    var float c0 = na
+    var int   t0 = na
+    var float ea0 = na
+    var float ee0 = na
+    var float PC = na
+    var float HI = na
+    var float LO = na
+    var float CR = na
+    var int   TR = na
+    var float EA = na
+    var float EE = na
+    var float typ = na
+    var float[] past = array.new<float>()
+    var int   since = na
+    var float mnL = na
+    var float mxH = na
+    // advance the counters for the current confirmed event
+    if not na(TR)
+        since += 1
+        mnL := na(mnL) ? low : math.min(mnL, low)
+        mxH := na(mxH) ? high : math.max(mxH, high)
+    // bar after a report: decide which bar was the reaction day
+    if pend
+        g1 = math.abs(open / close[1] - 1)
+        curR = false   // v2.2: the report bar IS the reaction day; the old 'bigger gap' rule could pick a later day
+        if curR
+            PC := close[1]
+            HI := high
+            LO := low
+            CR := close
+            TR := time
+            since := 0
+            mnL := na
+            mxH := na
+        else
+            PC := pc0
+            HI := h0
+            LO := l0
+            CR := c0
+            TR := t0
+            since := 1
+            mnL := low
+            mxH := high
+        EA := ea0
+        EE := ee0
+        typ := past.size() >= 4 ? past.avg() : na
+        past.push(math.abs(CR / PC - 1) * 100)
+        if past.size() > 8
+            past.shift()
+        eRb.push(curR ? bar_index : bar_index - 1)
+        eRt.push(TR)
+        ePCa.push(PC)
+        eHIa.push(HI)
+        eLOa.push(LO)
+        eCRa.push(CR)
+        eMv.push((CR / PC - 1) * 100)
+        eMn.push(na)
+        eMx.push(na)
+        oPC10.push(na)
+        oPC20.push(na)
+        oEx10.push(na)
+        oTg20.push(na)
+        oDr20.push(na)
+        bPC10.push(na)
+        bPC20.push(na)
+        bEx10.push(na)
+        bTg20.push(na)
+        oR5.push(na)
+        oR10.push(na)
+        oR21.push(na)
+        oR42.push(na)
+        eEAa.push(EA)
+        eEEa.push(EE)
+        pend := false
+    // report bar
+    if not na(ea)
+        pend := true
+        g0 := math.abs(open / close[1] - 1)
+        pc0 := close[1]
+        h0 := high
+        l0 := low
+        c0 := close
+        t0 := time
+        ea0 := ea
+        ee0 := ee
+    // follow every open event for 20 days and score it
+    nE = eRb.size()
+    if nE > firstOpen
+        for i = firstOpen to nE - 1
+            age = bar_index - eRb.get(i)
+            if age == 5
+                oR5.set(i, (close / eCRa.get(i) - 1) * 100)
+            if age == 10
+                oR10.set(i, (close / eCRa.get(i) - 1) * 100)
+            if age == 21
+                oR21.set(i, (close / eCRa.get(i) - 1) * 100)
+            if age == 42
+                oR42.set(i, (close / eCRa.get(i) - 1) * 100)
+                firstOpen := i + 1
+            if age >= 1 and age <= 20
+                eMn.set(i, na(eMn.get(i)) ? low : math.min(eMn.get(i), low))
+                eMx.set(i, na(eMx.get(i)) ? high : math.max(eMx.get(i), high))
+                side = eMv.get(i) > 0 ? 1 : -1
+                cr = eCRa.get(i)
+                dPC = math.abs(cr - ePCa.get(i)) / cr * 100
+                if age == 10
+                    oPC10.set(i, (side == 1 ? eMn.get(i) > ePCa.get(i) : eMx.get(i) < ePCa.get(i)) ? 1.0 : 0.0)
+                    oEx10.set(i, (side == 1 ? eMn.get(i) >= eLOa.get(i) : eMx.get(i) <= eHIa.get(i)) ? 1.0 : 0.0)
+                    dEx = side == 1 ? (cr - eLOa.get(i)) / cr * 100 : (eHIa.get(i) - cr) / cr * 100
+                    bPC10.set(i, fracBelow(side == 1 ? dn10 : up10, dPC))
+                    bEx10.set(i, fracBelow(side == 1 ? dn10 : up10, dEx))
+                if age == 20
+                    tgL = cr * (1 + 0.5 * eMv.get(i) / 100)
+                    oPC20.set(i, (side == 1 ? eMn.get(i) > ePCa.get(i) : eMx.get(i) < ePCa.get(i)) ? 1.0 : 0.0)
+                    oTg20.set(i, (side == 1 ? eMx.get(i) >= tgL : eMn.get(i) <= tgL) ? 1.0 : 0.0)
+                    mu20 = nR > 0 ? sumR / nR : 0.0
+                    oDr20.set(i, side * ((close / cr - 1) * 100 - mu20))
+                    bPC20.set(i, fracBelow(side == 1 ? dn20 : up20, dPC))
+                    bTg20.set(i, 1 - fracBelow(side == 1 ? up20 : dn20, math.abs(eMv.get(i)) / 2))
+    // per-stock statistics by direction and size band (only on the most recent daily bars, to keep it fast)
+    string stats = ""
+    if timenow - time < 10 * 86400000
+        stats := aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 0, 2) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 2, 5) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 5, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 0, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 0, 2) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 2, 5) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 5, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 0, 1e9)
+    // history of the last 12 reports: time, reaction %, EPS, estimate, +1w, +2w, +1m, +2m, pre-earnings close held 20d
+    string hist = ""
+    if timenow - time < 10 * 86400000 and eRb.size() > 0
+        last = eRb.size() - 1
+        for i = last to math.max(0, last - 11)
+            hist += (hist == "" ? "" : "|") + str.tostring(eRt.get(i)) + "," + f1(eMv.get(i)) + "," + (na(eEAa.get(i)) ? "x" : str.tostring(eEAa.get(i), "#.##")) + "," + (na(eEEa.get(i)) ? "x" : str.tostring(eEEa.get(i), "#.##")) + "," + f1(oR5.get(i)) + "," + f1(oR10.get(i)) + "," + f1(oR21.get(i)) + "," + f1(oR42.get(i)) + "," + (na(oPC20.get(i)) ? "x" : str.tostring(oPC20.get(i)))
+    prov = pend
+    [prov ? pc0 : PC, prov ? h0 : HI, prov ? l0 : LO, prov ? c0 : CR, prov ? t0 : TR, prov ? ea0 : EA, prov ? ee0 : EE, typ, prov ? 0 : since, prov ? na : mnL, prov ? na : mxH, prov, stats, eRb.size(), hist]
+
+[ePC, eHI, eLO, eCR, eTR, eEA, eEE, eTyp, eSince, eMinL, eMaxH, eProv, stats, nRep, hist] = request.security(syminfo.tickerid, "D", evt(), lookahead=barmerge.lookahead_off)
+
+// ───────────────────────── 14-stock study tables (Study 11c) ─────────────────────────
+// Buckets: 0 down >10% · 1 -10..-5 · 2 -5..-2 · 3 -2..0 · 4 0..+2 · 5 +2..+5 · 6 +5..+10 · 7 up >10%
+var int[] nB     = array.from(41, 119, 116, 151, 126, 147, 114, 60)
+var int[] pc10   = array.from(93, 81, 53, 19, 16, 54, 82, 93)
+var int[] pc10r  = array.from(88, 67, 34, 12, 18, 46, 71, 87)
+var int[] pc20   = array.from(88, 67, 36, 12, 13, 42, 71, 87)
+var int[] pc20r  = array.from(76, 53, 23, 8, 13, 37, 60, 78)
+var int[] hf20   = array.from(57, 39, 24, 7, 10, 28, 50, 58)
+var int[] hf20r  = array.from(48, 28, 12, 5, 8, 22, 36, 53)
+var int[] ex10   = array.from(54, 46, 45, 33, 34, 33, 46, 55)
+var int[] ex10r  = array.from(43, 28, 29, 20, 27, 32, 38, 47)
+var int[] tg20   = array.from(55, 64, 82, 88, 93, 77, 73, 55)
+var int[] tg20r  = array.from(44, 60, 78, 90, 96, 89, 77, 56)
+
+bucketOf(float m) =>
+    m <= -10 ? 0 : m <= -5 ? 1 : m <= -2 ? 2 : m <= 0 ? 3 : m <= 2 ? 4 : m <= 5 ? 5 : m <= 10 ? 6 : 7
+bucketName(int b) =>
+    switch b
+        0 => "down more than 10%"
+        1 => "down 5-10%"
+        2 => "down 2-5%"
+        3 => "down 0-2%"
+        4 => "up 0-2%"
+        5 => "up 2-5%"
+        6 => "up 5-10%"
+        => "up more than 10%"
+pct(int v) => str.tostring(v) + "%"
+pf(float v) => na(v) ? "n/a" : str.tostring(math.round(v)) + "%"
+odds(int[] a, int[] r, int b) => pct(a.get(b)) + " (random " + pct(r.get(b)) + ")"
+
+// ───────────────────────── Live mode: current price vs the last regular-session close ─────────────────────────
+var float rthLast = na
+if session.islastbar_regular and barstate.isconfirmed
+    rthLast := close
+isIntra  = timeframe.isintraday
+// pre-market and regular hours: the move is vs yesterday's regular close (rthLast is still yesterday's);
+// after-market: vs today's regular close (rthLast was just updated at today's last regular bar)
+refClose = isIntra ? rthLast : na
+liveMv   = isIntra and not na(refClose) and refClose > 0 ? (close / refClose - 1) * 100 : na
+futT     = earnings.future_time
+nearRep  = (not na(futT) and futT - timenow < 36 * 3600000 and futT - timenow > -36 * 3600000) or (not na(eTR) and timenow - eTR < 36 * 3600000)
+liveOn   = isIntra and not na(liveMv) and (liveMode == "On" or (liveMode == "Auto" and nearRep and math.abs(liveMv) >= liveMin))
+sessName = session.ispremarket ? "pre-market" : session.ispostmarket ? "after-hours" : "regular session"
+
+// ───────────────────────── Current state ─────────────────────────
+has    = not na(eTR) and not na(ePC) and ePC > 0
+mvConf = has ? (eCR / ePC - 1) * 100 : na
+useLive = liveOn
+mv     = useLive ? liveMv : mvConf
+up     = not na(mv) and mv > 0
+b      = not na(mv) ? bucketOf(mv) : 4
+pcL    = useLive ? refClose : ePC
+crL    = useLive ? close : eCR
+half   = not na(pcL) ? (pcL + crL) / 2 : na
+tgt    = not na(crL) ? crL * (1 + 0.5 * mv / 100) : na
+pcHit  = not useLive and has and not na(eMinL) and (up ? eMinL <= ePC : eMaxH >= ePC)
+hfHit  = not useLive and has and not na(eMinL) and (up ? eMinL <= half : eMaxH >= half)
+exHit  = not useLive and has and not na(eMinL) and (up ? eMinL < eLO : eMaxH > eHI)
+tgHit  = not useLive and has and not na(eMinL) and (up ? eMaxH >= tgt : eMinL <= tgt)
+active = useLive or (has and eSince <= showDays)
+rangeMid = has ? (eHI + eLO) / 2 : na
+strongClose = has and (up ? eCR >= rangeMid : eCR <= rangeMid)
+zTxt   = not na(eTyp) and eTyp > 0 and not na(mv) ? str.tostring(math.abs(mv) / eTyp, "0.0") + "x its usual earnings move" : "usual move: not enough history"
+epsTxt = not na(eEA) and not na(eEE) ? "EPS " + str.tostring(eEA, "#.##") + " vs est " + str.tostring(eEE, "#.##") + (eEA > eEE ? " (beat)" : eEA < eEE ? " (miss)" : " (in line)") : "EPS n/a"
+
+// per-stock record for the current direction and size: 0-2 / 2-5 / 5+ ; fall back to all moves in that direction if n < 8
+sBand  = na(mv) ? 0 : math.abs(mv) < 2 ? 0 : math.abs(mv) < 5 ? 1 : 2
+sIdx   = (up ? 4 : 0) + sBand
+recs   = str.split(stats, "|")
+getRec(int i) =>
+    string[] r = recs.size() > i ? str.split(recs.get(i), ",") : array.new<string>()
+    r.size() >= 11 ? r : str.split("0,x,x,x,x,x,x,x,x,x,x", ",")
+num(string[] r, int i) => str.tonumber(r.get(i))
+r0     = getRec(sIdx)
+useAll = nz(num(r0, 0)) < 8
+rec    = useAll ? getRec((up ? 4 : 0) + 3) : r0
+sN     = nz(num(rec, 0))
+sPC10  = num(rec, 1)
+sPC10b = num(rec, 2)
+sPC20  = num(rec, 3)
+sPC20b = num(rec, 4)
+sEx10  = num(rec, 5)
+sEx10b = num(rec, 6)
+sTg    = num(rec, 7)
+sTgb   = num(rec, 8)
+sDr    = num(rec, 9)
+sFirst = num(rec, 10)
+bandName = useAll ? (up ? "all up" : "all down") : (up ? "up " : "down ") + (sBand == 0 ? "0-2%" : sBand == 1 ? "2-5%" : "5%+")
+lowConf = sN < 15
+
+stockVerdict() =>
+    string v = ""
+    if sN < 5 or na(sPC20)
+        v := "too few past reactions like this to judge"
+    else
+        p = math.max(math.min(sPC20b / 100, 0.99), 0.01)
+        z = (sPC20 / 100 - p) / math.sqrt(p * (1 - p) / sN)
+        d = sPC20 - sPC20b
+        v := z >= 2 ? "has held its pre-earnings close clearly better than on normal days" : d >= 5 ? "leans toward holding (not significant)" : d <= -5 ? "has given the gap back more often than on normal days" : "held no better than on its normal days"
+    v
+studyVerdict() =>
+    b == 1 or b == 2 or b == 6 ? "the 14-stock study shows a hold edge at this size" : b == 3 or b == 4 ? "the 14-stock study says small reactions usually refill" : "the 14-stock study shows no clear edge at this size"
+readTxt() =>
+    side = up ? "put side, below the pre-earnings close" : "call side, above the pre-earnings close"
+    extTxt = na(sTg) or na(sTgb) ? "" : (sTg - sTgb >= 10 ? " Extension (+½ move) has been more common than normal on this stock." : " No extension edge: +½ move reached " + pf(sTg) + " vs " + pf(sTgb) + " on normal days.")
+    "This stock " + stockVerdict() + (lowConf ? " (low confidence, n=" + str.tostring(sN) + ")" : "") + "; " + studyVerdict() + "." + extTxt + " Strike context: the side that matters is the " + side + "." + (useLive ? " PROVISIONAL until the regular-session close." : "")
+
+statusTxt() =>
+    string s = ""
+    if useLive
+        s := "LIVE: " + sessName + " price " + str.tostring(close, format.mintick) + " vs last regular close " + str.tostring(refClose, format.mintick) + ". Levels follow the live price."
+    else if pcHit
+        s := "Pre-earnings close already touched: the gap has been given back, so the hold odds no longer apply."
+    else if eSince > 20
+        s := "More than 20 trading days since the reaction: the hold edge has mostly faded. Levels are context only."
+    else if exHit
+        s := "Reaction-day " + (up ? "low" : "high") + " already broken; the pre-earnings close (" + str.tostring(ePC, format.mintick) + ") is the level still in play."
+    else
+        s := "All levels intact. Day " + str.tostring(eSince) + " of the 20-day window."
+    s
+
+// ───────────────────────── Lines ─────────────────────────
+var line[]  lns = array.new<line>()
+var label[] lbs = array.new<label>()
+mk(int t1, int t2, float y, color c, string st, string txt, string tip) =>
+    lns.push(line.new(t1, y, t2, y, xloc=xloc.bar_time, extend=extend.none, color=c, width=lineW, style=st))
+    lbs.push(label.new(t2, y, txt, xloc=xloc.bar_time, style=label.style_label_left, color=color.new(c, 80), textcolor=c, size=size.tiny, tooltip=tip))
+stockTip(string what, float a, float bb, string h) => "This stock (" + bandName + ", n=" + str.tostring(sN) + "): " + what + " " + pf(a) + " vs " + pf(bb) + " on its normal days (" + h + ")."
+if barstate.islast
+    for l in lns
+        l.delete()
+    for x in lbs
+        x.delete()
+    lns.clear()
+    lbs.clear()
+    if active and not na(pcL)
+        t1 = useLive ? time - 30 * timeframe.in_seconds() * 1000 : eTR
+        tEnd = time + 5 * timeframe.in_seconds() * 1000
+        if showPC
+            mk(t1, tEnd, pcL, colPC, line.style_dashed, (useLive ? "last regular close " : "pre-earnings close ") + str.tostring(pcL, format.mintick) + (pcHit ? "  ✗ touched" : ""), "PRE-EARNINGS CLOSE. Breaking it means the whole earnings gap has been given back.\n" + stockTip("not touched in 20 days", sPC20, sPC20b, "10 days: " + pf(sPC10) + " vs " + pf(sPC10b)) + "\n14-stock study (" + bucketName(b) + "): 10 days " + odds(pc10, pc10r, b) + ", 20 days " + odds(pc20, pc20r, b) + ".\nNext: " + (pcHit ? "already touched, so the odds no longer apply." : "a touch cancels the hold thesis; watch it as the line in the sand."))
+        if showHalf
+            mk(t1, tEnd, half, colHalf, line.style_dotted, "50% retrace", "50% RETRACE of the reaction.\n14-stock study: not touched within 20 days " + odds(hf20, hf20r, b) + ".\nNext: " + (hfHit ? "already touched; the move is half given back." : "a touch is an early warning that the gap may fill."))
+        if showExt and not useLive and has
+            mk(t1, tEnd, eHI, colHi, line.style_solid, "reaction high", "REACTION-DAY HIGH." + (up ? " For an up move this is the level to clear for extension." : "\nFor a down move this is resistance. " + stockTip("not retaken in 10 days", sEx10, sEx10b, "") + "\n14-stock study: 10 days " + odds(ex10, ex10r, b) + ".\nNext: " + (exHit ? "already retaken; the down move is weakening." : "while below it, the down move is intact.")))
+            mk(t1, tEnd, eLO, colLo, line.style_solid, "reaction low", "REACTION-DAY LOW." + (up ? "\nFor an up move this is support. " + stockTip("not broken in 10 days", sEx10, sEx10b, "") + "\n14-stock study: 10 days " + odds(ex10, ex10r, b) + ".\nNext: " + (exHit ? "already broken; the up move is weakening." : "while above it, the up move is intact.") : " For a down move this is the level to break for extension."))
+        if showTgt
+            mk(t1, tEnd, tgt, colTgt, line.style_dotted, "+½ move " + str.tostring(tgt, format.mintick) + (tgHit ? "  ✓ reached" : ""), "EXTENSION TARGET = a further half of the reaction beyond the reaction close.\n" + stockTip("reached within 20 days", sTg, sTgb, "a level that far away on a normal day") + "\n14-stock study: " + odds(tg20, tg20r, b) + ", no better than random.\nAverage 20-day drift on this stock after reactions like this: " + (na(sDr) ? "n/a" : str.tostring(sDr, "+#.0;-#.0") + "% in the move's direction") + ".")
+
+// ───────────────────────── Box ─────────────────────────
+var table infoT = na
+if barstate.islast
+    if not na(infoT)
+        infoT.delete()
+    if boxPos != "Off"
+        pos = switch boxPos
+            "Top right"    => position.top_right
+            "Bottom right" => position.bottom_right
+            "Top left"     => position.top_left
+            "Bottom left"  => position.bottom_left
+            => position.middle_right
+        tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+        hc = not (has or useLive) ? color.gray : up ? #00E676 : #FF5252
+        infoT := table.new(pos, 1, 9, bgcolor=color.new(color.black, 25), frame_color=color.new(hc, 40), frame_width=1)
+        legend = "Earnings Reaction legend:\nwhite dashed = pre-earnings close · grey dotted = 50% retrace · teal/orange = reaction-day low/high · purple dotted = extension target (+½ move).\nTHIS STOCK = live analysis of this symbol's own past reports in the same direction and size band (n shown; under 15 = low confidence), vs its own normal days at the same distance.\n14-STOCK STUDY = Study 11c, 874 reports on 14 large caps, 2007-2026, vs random levels."
+        if syminfo.type != "stock"
+            infoT.cell(0, 0, wrap("Earnings Reaction · stocks only", 64), text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip=legend)
+            infoT.cell(0, 1, wrap("This symbol has no earnings reports. Open a stock chart.", 64), text_color=color.new(color.white, 30), text_size=tsz, text_halign=text.align_left)
+        else if not has and not useLive
+            infoT.cell(0, 0, wrap("Earnings Reaction · no report found yet", 64), text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip=legend)
+        else
+            hdr = useLive ? "LIVE " + sessName + " reaction (provisional) · " + str.tostring(mv, "+#.0;-#.0") + "% vs last regular close" : "Earnings reaction " + str.format_time(eTR, "MMM dd yyyy", syminfo.timezone) + (eProv ? "  (today: final at the close)" : "  ·  day " + str.tostring(eSince))
+            infoT.cell(0, 0, wrap(hdr, 64), text_color=hc, text_size=tsz, text_halign=text.align_left, tooltip=legend)
+            infoT.cell(0, 1, wrap("Move " + str.tostring(mv, "+#.0;-#.0") + "% (" + zTxt + ")" + (useLive ? "" : " · closed in the " + (strongClose ? "strong" : "weak") + " half of the day") + " · " + epsTxt, 64), text_color=color.white, text_size=tsz, text_halign=text.align_left, tooltip="Reaction close vs the pre-earnings close (live mode: current price vs the last regular-session close). 'Strong half' = closed in the half of the day's range in the direction of the move.")
+            firstYr = na(sFirst) ? "" : ", since " + str.format_time(int(sFirst), "yyyy", syminfo.timezone)
+            infoT.cell(0, 2, wrap("THIS STOCK · past " + bandName + " reactions (n=" + str.tostring(sN) + firstYr + ")" + (lowConf ? " · LOW CONFIDENCE" : ""), 64), text_color=lowConf ? color.new(color.orange, 0) : color.white, text_size=tsz, text_halign=text.align_left, tooltip="Every past report of this symbol in TradingView's history, reaction day chosen the same way, scored over the following 10 and 20 trading days. Normal-day figure = how often a level the same distance away held on this stock's days without a report.")
+            infoT.cell(0, 3, wrap("  HOLD pre-earnings close: 10d " + pf(sPC10) + " (normal " + pf(sPC10b) + ") · 20d " + pf(sPC20) + " (normal " + pf(sPC20b) + ") · reaction " + (up ? "low" : "high") + " 10d " + pf(sEx10) + " (" + pf(sEx10b) + ")", 64), text_color=color.new(#80CBC4, 0), text_size=tsz, text_halign=text.align_left)
+            infoT.cell(0, 4, wrap("  EXTEND +½ move in 20d: " + pf(sTg) + " (normal " + pf(sTgb) + ") · avg 20d drift " + (na(sDr) ? "n/a" : str.tostring(sDr, "+#.0;-#.0") + "%"), 64), text_color=color.new(#CE93D8, 0), text_size=tsz, text_halign=text.align_left, tooltip="Drift = average move over the 20 days after the reaction close, in the reaction's direction, minus this stock's normal 20-day drift. Positive = kept going.")
+            infoT.cell(0, 5, wrap("14-STOCK STUDY · " + bucketName(b) + " (n=" + str.tostring(nB.get(b)) + "): hold 20d " + odds(pc20, pc20r, b) + " · extend " + odds(tg20, tg20r, b), 64), text_color=color.new(color.white, 25), text_size=tsz, text_halign=text.align_left, tooltip="Study 11c cross-check: 874 reports on 14 large caps, 2007-2026. Hold = pre-earnings close not touched within 20 days. Extend = a further half-move reached within 20 days.")
+            infoT.cell(0, 6, wrap(statusTxt(), 64), text_color=pcHit or exHit ? color.new(color.orange, 0) : useLive ? color.new(color.aqua, 0) : color.new(color.white, 15), text_size=tsz, text_halign=text.align_left)
+            infoT.cell(0, 7, wrap("Read: " + readTxt(), 64), text_color=color.new(color.yellow, 10), text_size=tsz, text_halign=text.align_left, tooltip="Plain-English summary of this stock's history and the 14-stock study for this size of move. Context for planning strikes or stops, not a trade signal.")
+            infoT.cell(0, 8, wrap("Historical frequencies, not predictions. Down-move hold edge weaker after 2019 in the study. Not financial advice.", 64), text_color=color.new(color.orange, 20), text_size=tsz, text_halign=text.align_left)
+
+// ───────────────────────── History table + E markers ─────────────────────────
+var int firstChartT = time
+retTxt(float v) => na(v) ? "…" : str.tostring(v, "+0.0;-0.0") + "%"
+retCol(float v) => na(v) ? color.new(color.gray, 20) : v >= 0 ? color.new(#00E676, 0) : color.new(#FF5252, 0)
+var table histT = na
+var label[] marks = array.new<label>()
+if barstate.islast
+    if not na(histT)
+        histT.delete()
+    for x in marks
+        x.delete()
+    marks.clear()
+    rows = str.split(hist, "|")
+    nRows = hist == "" ? 0 : math.min(rows.size(), histN)
+    if showHist and nRows > 0 and syminfo.type == "stock"
+        hp = switch histPos
+            "Bottom left"  => position.bottom_left
+            "Top left"     => position.top_left
+            "Middle left"  => position.middle_left
+            "Middle right" => position.middle_right
+            => position.bottom_right
+        tsz2 = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+        histT := table.new(hp, 8, nRows + 1, bgcolor=color.new(color.black, 25), frame_color=color.new(color.gray, 50), frame_width=1, border_color=color.new(color.gray, 80), border_width=1)
+        hTip = "Each past report: reaction-day move vs the pre-earnings close, EPS vs estimate, then the raw % move from the reaction-day close after 1 week (5 trading days), 2 weeks (10), 1 month (21) and 2 months (42). Held = the pre-earnings close was not touched in the 20 trading days after the reaction. … = not enough time has passed yet."
+        hdrs = array.from("Report", "Reaction", "EPS / est", "+1w", "+2w", "+1m", "+2m", "Gap held 20d")
+        for c = 0 to 7
+            histT.cell(c, 0, hdrs.get(c), text_color=color.white, text_size=tsz2, tooltip=hTip)
+        for r = 0 to nRows - 1
+            f = str.split(rows.get(r), ",")
+            if f.size() >= 9
+                tR = int(str.tonumber(f.get(0)))
+                mvR = str.tonumber(f.get(1))
+                epsA = str.tonumber(f.get(2))
+                epsE = str.tonumber(f.get(3))
+                r5 = str.tonumber(f.get(4))
+                r10 = str.tonumber(f.get(5))
+                r21 = str.tonumber(f.get(6))
+                r42 = str.tonumber(f.get(7))
+                held = str.tonumber(f.get(8))
+                epsS = na(epsA) ? "n/a" : str.tostring(epsA, "#.##") + " / " + (na(epsE) ? "n/a" : str.tostring(epsE, "#.##")) + (na(epsE) ? "" : epsA > epsE ? " beat" : epsA < epsE ? " miss" : " inline")
+                heldS = na(held) ? "…" : held == 1 ? "✓ held" : "✗ filled"
+                histT.cell(0, r + 1, str.format_time(tR, "MMM dd yy", syminfo.timezone), text_color=color.new(color.white, 15), text_size=tsz2)
+                histT.cell(1, r + 1, retTxt(mvR), text_color=retCol(mvR), text_size=tsz2)
+                histT.cell(2, r + 1, epsS, text_color=color.new(color.white, 30), text_size=tsz2)
+                histT.cell(3, r + 1, retTxt(r5), text_color=retCol(r5), text_size=tsz2)
+                histT.cell(4, r + 1, retTxt(r10), text_color=retCol(r10), text_size=tsz2)
+                histT.cell(5, r + 1, retTxt(r21), text_color=retCol(r21), text_size=tsz2)
+                histT.cell(6, r + 1, retTxt(r42), text_color=retCol(r42), text_size=tsz2)
+                histT.cell(7, r + 1, heldS, text_color=na(held) ? color.gray : held == 1 ? color.new(#80CBC4, 0) : color.new(color.orange, 0), text_size=tsz2)
+    if showMark and syminfo.type == "stock" and hist != ""
+        for r = 0 to rows.size() - 1
+            f = str.split(rows.get(r), ",")
+            if f.size() >= 9
+                tR = int(str.tonumber(f.get(0)))
+                if tR >= firstChartT
+                    mvR = str.tonumber(f.get(1))
+                    tip = "EARNINGS " + str.format_time(tR, "MMM dd yyyy", syminfo.timezone) + "\nReaction " + retTxt(mvR) + " · EPS " + f.get(2) + " vs est " + f.get(3) + "\nAfter the reaction close: 1 week " + retTxt(str.tonumber(f.get(4))) + " · 2 weeks " + retTxt(str.tonumber(f.get(5))) + " · 1 month " + retTxt(str.tonumber(f.get(6))) + " · 2 months " + retTxt(str.tonumber(f.get(7))) + "\nPre-earnings close held 20 days: " + (f.get(8) == "1" ? "yes" : f.get(8) == "0" ? "no (gap filled)" : "not yet known")
+                    marks.push(label.new(tR, na, "E " + retTxt(mvR), xloc=xloc.bar_time, yloc=mvR >= 0 ? yloc.belowbar : yloc.abovebar, style=mvR >= 0 ? label.style_label_up : label.style_label_down, color=color.new(mvR >= 0 ? #00E676 : #FF5252, 70), textcolor=color.white, size=size.tiny, tooltip=tip))
+
+// ───────────────────────── Alerts (use "Once per bar close") ─────────────────────────
+newEv  = has and eTR != eTR[1]
+pcNow  = pcHit and not pcHit[1] and eTR == eTR[1]
+exNow  = exHit and not exHit[1] and eTR == eTR[1]
+tgNow  = tgHit and not tgHit[1] and eTR == eTR[1]
+liveNow = liveOn and not liveOn[1]
+alertcondition(liveNow, "Live earnings move detected (pre / after-market)", "{{ticker}}: price has moved at least the minimum % from its last regular close around an earnings report. Open the chart: the box shows this stock's history for moves this size. Provisional until the regular-session close.")
+alertcondition(newEv, "Earnings reaction recorded", "{{ticker}}: earnings reaction recorded. Open the chart: the box shows the move size, the levels and this stock's own hold / extend history. Context, not a signal.")
+alertcondition(pcNow, "Pre-earnings close touched (gap given back)", "{{ticker}} touched its pre-earnings close: the earnings gap has been given back and the hold odds no longer apply. Review any position that relied on the move holding.")
+alertcondition(exNow, "Reaction-day extreme broken", "{{ticker}} broke the reaction-day low (after an up move) or high (after a down move): the earnings move is weakening. The pre-earnings close is the next level.")
+alertcondition(tgNow, "Extension target reached (+½ move)", "{{ticker}} reached a further half of its earnings move. In the 14-stock study this happened about as often as at random levels.")

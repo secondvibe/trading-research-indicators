@@ -1,0 +1,55 @@
+==============================================================================================================
+STUDY 11 — PEAD cards 2.4 (long) and 2.6 (short), price-only version, 14 large caps, daily bars
+Events with an implied-move proxy: 874  (Mag 7 496, others 378).  Beats 81%, misses 19%.
+Returns: % in the trade direction minus the stock's own drift; R = move / distance to the card's stop.
+==============================================================================================================
+
+--- day-1 move threshold: 1 x implied-move proxy ---
+ Card 2.4 LONG
+  gap-and-hold up only (no EPS filter, no day-2 rule)  n=147  mean=-0.97%  t=-1.3  win 36%  halves -1.35/-0.59  avg R +0.25  -
+  + EPS beat                                           n=127  mean=-0.66%  t=-0.8  win 35%  halves -1.13/-0.19  avg R +0.25  -
+  + EPS beat + day-2 hold (full card trigger)          n=103  mean=-0.40%  t=-0.4  win 38%  halves -0.99/+0.18  avg R +0.52  -
+  full card trigger, with +1x day-1 target             n=103  mean=-0.15%  t=-0.2  win 50%  halves -1.03/+0.71  avg R +0.23  -
+ Card 2.6 SHORT
+  gap-and-hold down only (no EPS filter, no day-2 rule) n=142  mean=-0.39%  t=-0.5  win 28%  halves +0.13/-0.91  avg R -0.74  -
+  + EPS miss                                           n=46   mean=-0.01%  t=-0.0  win 30%  halves -0.65/+0.63  avg R -0.55  -
+  + EPS miss + day-2 hold (full card trigger)          n=36   mean=+0.49%  t=+0.2  win 36%  halves +0.32/+0.66  avg R +0.07  -
+  full card trigger, with +1x day-1 target             n=36   mean=+0.64%  t=+0.4  win 47%  halves +1.74/-0.46  avg R +0.04  -
+  day-2 hold down, ANY EPS (miss not required)         n=115  mean=-0.28%  t=-0.3  win 32%  halves +0.45/-1.00  avg R -0.22  -
+
+--- day-1 move threshold: 0.5 x implied-move proxy ---
+ Card 2.4 LONG
+  gap-and-hold up only (no EPS filter, no day-2 rule)  n=196  mean=-0.97%  t=-1.6  win 36%  halves -1.19/-0.76  avg R +0.25  -
+  + EPS beat                                           n=166  mean=-0.61%  t=-0.9  win 37%  halves -0.80/-0.42  avg R +0.33  -
+  + EPS beat + day-2 hold (full card trigger)          n=123  mean=-0.45%  t=-0.5  win 38%  halves -0.90/-0.02  avg R +0.52  -
+  full card trigger, with +1x day-1 target             n=123  mean=-0.37%  t=-0.6  win 51%  halves -1.11/+0.37  avg R +0.16  -
+ Card 2.6 SHORT
+  gap-and-hold down only (no EPS filter, no day-2 rule) n=212  mean=-0.07%  t=-0.1  win 31%  halves +0.01/-0.15  avg R -0.22  -
+  + EPS miss                                           n=58   mean=+0.08%  t=+0.1  win 31%  halves -0.37/+0.52  avg R +0.91  -
+  + EPS miss + day-2 hold (full card trigger)          n=43   mean=+0.51%  t=+0.3  win 35%  halves +0.80/+0.23  avg R -0.09  -
+  full card trigger, with +1x day-1 target             n=44   mean=+0.78%  t=+0.6  win 48%  halves +2.40/-0.84  avg R -0.04  -
+  day-2 hold down, ANY EPS (miss not required)         n=162  mean=+0.12%  t=+0.2  win 34%  halves +0.28/-0.05  avg R -0.23  -
+
+--- controls ---
+  ALL up reactions, long from day 2 (no filters)       n=445  mean=-0.56%  t=-1.6  win 33%  halves -0.56/-0.55  avg R +0.47  -
+  ALL down reactions, short from day 2 (no filters)    n=422  mean=+0.00%  t=+0.0  win 32%  halves +0.39/-0.38  avg R -1.11  -
+
+--- by group (full card trigger, 1x) ---
+  2.4 long, Mag 7                                      n=54   mean=-0.25%  t=-0.2  win 41%  halves -1.22/+0.71  avg R +0.65  -
+  2.6 short, Mag 7                                     n=23   mean=-0.60%  t=-0.3  win 26%  halves -0.22/-0.95  avg R -0.70  -
+  2.4 long, other 7                                    n=49   mean=-0.56%  t=-0.4  win 35%  halves -2.13/+0.94  avg R +0.37  -
+  2.6 short, other 7                                   n=13   mean=+2.42%  t=+0.5  win 54%  halves +11.77/-5.60  avg R +1.45  -
+
+--- diagnostic: plain drift with NO stop (signed in the reaction direction, drift-adjusted) ---
+  down reactions, 20 bars from day-1 close             n=419  mean=+1.17%  t=+2.9  win 57%  halves +1.98/+0.36  PASS
+  down reactions, 20 bars from day-2 close             n=417  mean=+0.77%  t=+1.9  win 54%  halves +1.65/-0.11  -
+  up reactions, 20 bars from day-1 close               n=444  mean=-0.30%  t=-0.7  win 50%  halves -0.49/-0.12  -
+  up reactions, 20 bars from day-2 close               n=444  mean=-0.38%  t=-0.9  win 49%  halves -0.58/-0.17  -
+  2.6 trigger, 20 bars from day-1 close                n=36   mean=+1.32%  t=+0.7  win 58%  halves +1.37/+1.28  -
+  2.6 trigger, 20 bars from day-2 close                n=35   mean=+0.73%  t=+0.4  win 51%  halves +0.28/+1.15  -
+  2.4 trigger, 20 bars from day-1 close                n=103  mean=+1.57%  t=+1.6  win 52%  halves -0.43/+3.54  -
+  2.4 trigger, 20 bars from day-2 close                n=103  mean=+0.44%  t=+0.5  win 47%  halves -0.96/+1.82  -
+
+Exit mix and holding time (full card trigger, 1x):
+  2.4: median hold 29 bars; stopped/negative 62%; best +38.8%  worst -23.1%; per symbol n: NVDA 14, AVGO 12, AAPL 10, TSLA 9, AMZN 7, F 7, HD 7, JPM 7, MSFT 6, CSCO 6, INTC 6, GOOGL 5, CAT 4, META 3
+  2.6: median hold 17 bars; stopped/negative 64%; best +52.8%  worst -20.8%; per symbol n: GOOGL 7, TSLA 7, F 7, AMZN 3, AAPL 2, META 2, NVDA 2, CAT 2, JPM 2, AVGO 1, INTC 1
