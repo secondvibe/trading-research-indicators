@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Earnings Reaction  ·  v2.4  ·  2026-11-29 (reaction day confirmed by gap + volume; evidence tier, cushion in ATRs, trimmed screener columns)
+// Earnings Reaction  ·  v2.5  ·  2026-11-29 (screener: since-reaction and total-move columns; reaction day confirmed by gap + volume; evidence tier)
 // After a stock reports, marks the levels that matter and shows what history says about whether the move
 // HOLDS (stays beyond a level) or EXTENDS further.  Two sources of odds, side by side:
 //   THIS STOCK (live)   the script walks through every past report of the symbol on the chart, groups the
@@ -28,10 +28,11 @@
 // the stamp 97% of the time when they disagree.
 // PINE SCREENER (v2.3): the script also outputs hidden columns for TradingView's Pine Screener (favorite the
 // script, open tradingview.com/pine-screener, pick a watchlist or an index, timeframe 1D).  They do not draw on the
-// chart.  Ten columns, in scan order: EVIDENCE TIER (sort by this), days since the reaction, reaction %, cushion to
-// the pre-earnings close in ATRs and in %, the 14-stock study's hold edge, this stock's 20-day hold % and its n,
-// days to the next report, and a state code.  More values (stock edge vs normal days, study hold %, gap held,
-// extreme broken) are in the Data Window.  The screener reads only ~500 bars, so per-stock n is small (3-8).
+// chart.  Ten columns, in scan order: EVIDENCE TIER (sort by this), days since the reaction, state, reaction %
+// (reaction-day close vs pre-earnings close), since reaction % (today vs reaction-day close, signed in the move's
+// direction), total move % (today vs pre-earnings close), cushion in ATRs, the 14-stock study's hold edge, this
+// stock's 20-day hold %, and days to the next report.  More values (cushion %, n, stock edge vs normal days, study
+// hold %, gap held, extreme broken) are in the Data Window.  The screener reads only ~500 bars, so n is small (3-8).
 // Evidence tier (gap must be intact and the reaction 0-20 trading days old, otherwise 0):
 //   3 = the study shows a hold edge at this size (2-10%, either direction) AND this stock's own record agrees
 //       (n >= 5 and it held at least as often as on its normal days)
@@ -617,16 +618,20 @@ daysNext = not na(nextEst) ? math.round((nextEst - timenow) / 86400000.0) : na
 studyEdge  = b == 1 or b == 2 or b == 5 or b == 6
 stockAgree = sN >= 5 and not na(sPC20) and not na(sPC20b) and sPC20 >= sPC20b
 tier     = not inWin or pcHit ? 0 : studyEdge and stockAgree ? 3 : studyEdge ? 2 : 1
+sinceR   = has and eCR > 0 ? (close / eCR - 1) * 100 * (up ? 1 : -1) : na
+totMove  = has and ePC > 0 ? (close / ePC - 1) * 100 : na
 plot(tier, "Evidence tier (3 study + stock agree, 2 study only, 1 no edge, 0 gap filled / none)", display=scrDisp)
 plot(has ? eSince : na, "Days since reaction (0 = today)", display=scrDisp)
-plot(mvConf, "Reaction % (vs pre-earnings close)", display=scrDisp)
+plot(stCode, "State (1 intact, 2 extreme broken, 3 gap filled, 0 none)", display=scrDisp)
+plot(mvConf, "Reaction % (reaction-day close vs pre-earnings close; fixed once the reaction day closes)", display=scrDisp)
+plot(sinceR, "Since reaction % (today vs reaction-day close; + = extended in the move's direction, - = giving back)", display=scrDisp)
+plot(totMove, "Total move % (today vs pre-earnings close)", display=scrDisp)
 plot(cushATR, "Cushion to pre-earnings close (ATRs; under 1 = near the line, below 0 = filled)", display=scrDisp)
-plot(cushion, "Cushion to pre-earnings close %", display=scrDisp)
 plot(has ? pc20.get(b) - pc20r.get(b) : na, "14-stock study: hold edge vs random (pts)", display=scrDisp)
 plot(has ? sPC20 : na, "This stock: held 20d % (same direction and size)", display=scrDisp)
-plot(has ? sN : na, "This stock: past reactions used (n)", display=scrDisp)
 plot(daysNext, "Days to next report (calendar; estimated as last + 91 days when no date is published)", display=scrDisp)
-plot(stCode, "State (1 intact, 2 extreme broken, 3 gap filled, 0 none)", display=scrDisp)
+plot(cushion, "Cushion to pre-earnings close %", display=display.data_window)
+plot(has ? sN : na, "This stock: past reactions used (n)", display=display.data_window)
 plot(has ? sPC20 - sPC20b : na, "This stock: hold edge vs its normal days (pts)", display=display.data_window)
 plot(has ? pc20.get(b) : na, "14-stock study: held 20d % at this size", display=display.data_window)
 plot(heldNow, "Gap held (1 = pre-earnings close not touched yet)", display=display.data_window)
