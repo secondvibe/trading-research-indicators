@@ -1,0 +1,185 @@
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// Earnings Prep  ·  v1.0  ·  2026-11-29 (how this stock usually reacts to earnings, before the next report)
+// Before a report, shows how big this stock's recent earnings reactions were, which way they went, and whether the
+// reaction-day gap held for 20 days.  Built for Pine Screener (tradingview.com/pine-screener) on a watchlist of
+// holdings or of names reporting soon, and readable on a daily chart through the box.
+// Reaction day = the first session after the report, confirmed by gap + volume (same rule as Earnings Reaction
+// v2.4+): TradingView's stamp is moved to the bar before or after only when that bar has the biggest opening gap
+// AND at least the stamped bar's volume.
+// Gap held = price did not go back to the pre-earnings close within 20 trading days after the reaction day.
+// NEXT REPORT DATE: on a chart TradingView supplies it; inside Pine Screener it does not, so the script estimates
+// last report + 91 days and flags the column.  For a reliable list, find names with TradingView's Stock Screener
+// ("Upcoming earnings date"), put them in a watchlist and run this screener on it.
+// Pine Screener reads ~500 daily bars (about 2 years, ~8 reports); the chart uses up to "Reports to use".
+// Historical frequencies, not predictions, and not financial advice.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+//@version=6
+indicator("Earnings Prep", shorttitle="Earn Prep", overlay=true, max_bars_back=600)
+
+nUse    = input.int(8, "Reports to use", minval=3, maxval=12, tooltip="How many of the most recent reports the stats use. 8 = about two years.")
+showBox = input.bool(true, "Show explanation box")
+boxPos  = input.string("Top right", "Box position", options=["Top right", "Bottom right", "Top left", "Bottom left"])
+boxSize = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"])
+
+wrap(string s, int w) =>
+    string[] words = str.split(s, " ")
+    string out = ""
+    int lineLen = 0
+    for wd in words
+        l = str.length(wd)
+        if lineLen > 0 and lineLen + 1 + l > w
+            out += "\n" + wd
+            lineLen := l
+        else
+            out += (lineLen > 0 ? " " : "") + wd
+            lineLen += (lineLen > 0 ? 1 : 0) + l
+    out
+
+// ───────────────────────── daily engine ─────────────────────────
+prep() =>
+    ea    = request.earnings(syminfo.tickerid, earnings.actual, barmerge.gaps_on, ignore_invalid_symbol=true)
+    atr14 = ta.atr(14)
+    var bool    pend   = false
+    var int     stampT = na
+    var float[] eMv    = array.new_float()
+    var float[] eLvl   = array.new_float()
+    var int[]   eRb    = array.new_int()
+    var bool[]  eHeld  = array.new_bool()
+    var float[] eAtrP  = array.new_float()
+    // track the 20-day hold for recent reactions
+    sz = eMv.size()
+    if sz > 0
+        for i = math.max(0, sz - 3) to sz - 1
+            age = bar_index - eRb.get(i)
+            if age >= 1 and age <= 20 and eHeld.get(i)
+                lv = eLvl.get(i)
+                if (eMv.get(i) >= 0 and low <= lv) or (eMv.get(i) < 0 and high >= lv)
+                    eHeld.set(i, false)
+    // decide the reaction day one bar after the stamp: k = -1 / 0 / +1
+    if pend
+        pend := false
+        gM = close[3] > 0 ? math.abs(open[2] / close[3] - 1) : 0.0
+        gS = math.abs(open[1] / close[2] - 1)
+        gP = math.abs(open / close[1] - 1)
+        k = gM > gS and gM >= gP ? -1 : gP > gS and gP > gM ? 1 : 0
+        if k == -1 and not (nz(volume[2]) >= nz(volume[1]) and nz(volume[1]) > 0)
+            k := 0
+        if k == 1 and not (nz(volume) >= nz(volume[1]) and nz(volume[1]) > 0)
+            k := 0
+        pc = k == 1 ? close[1] : k == 0 ? close[2] : close[3]
+        cr = k == 1 ? close : k == 0 ? close[1] : close[2]
+        av = k == 1 ? atr14[1] : k == 0 ? atr14[2] : atr14[3]
+        if pc > 0
+            mv = (cr / pc - 1) * 100
+            bool held = true
+            if k == 0
+                held := not (mv >= 0 ? low <= pc : high >= pc)
+            else if k == -1
+                held := not (mv >= 0 ? math.min(low[1], low) <= pc : math.max(high[1], high) >= pc)
+            eMv.push(mv)
+            eLvl.push(pc)
+            eRb.push(bar_index - 1 + k)
+            eHeld.push(held)
+            eAtrP.push(nz(av) / pc * 100)
+    if not na(ea)
+        pend := true
+        stampT := time
+    // provisional reaction when the stamp is on the latest bar (decided properly on the next bar): use the bar
+    // before the stamp if it had the bigger gap on at least the same volume (typical late stamp), else the stamp
+    float pmv  = na
+    float patr = na
+    if pend
+        gPrev = close[2] > 0 ? math.abs(open[1] / close[2] - 1) : 0.0
+        gNow  = math.abs(open / close[1] - 1)
+        useM1 = gPrev > gNow and nz(volume[1]) >= nz(volume) and nz(volume) > 0
+        pb    = useM1 ? close[2] : close[1]
+        if pb > 0
+            pmv  := ((useM1 ? close[1] : close) / pb - 1) * 100
+            patr := nz(useM1 ? atr14[2] : atr14[1]) / pb * 100
+    extra = na(pmv) ? 0 : 1
+    // stats over the last nUse reactions (including a provisional one)
+    n = math.min(nUse - extra, eMv.size())
+    float sumA = 0.0
+    float maxA = 0.0
+    float sumM = 0.0
+    int   mN   = 0
+    int   ups  = 0
+    int   hN   = 0
+    int   hC   = 0
+    if n > 0
+        for i = eMv.size() - n to eMv.size() - 1
+            m = eMv.get(i)
+            sumA += math.abs(m)
+            maxA := math.max(maxA, math.abs(m))
+            if eAtrP.get(i) > 0
+                sumM += math.abs(m) / eAtrP.get(i)
+                mN += 1
+            ups += m >= 0 ? 1 : 0
+            if bar_index - eRb.get(i) >= 20
+                hN += 1
+                hC += eHeld.get(i) ? 1 : 0
+    if extra == 1
+        sumA += math.abs(pmv)
+        maxA := math.max(maxA, math.abs(pmv))
+        if patr > 0
+            sumM += math.abs(pmv) / patr
+            mN += 1
+        ups += pmv >= 0 ? 1 : 0
+    nT     = n + extra
+    lastMv = extra == 1 ? pmv : eMv.size() > 0 ? eMv.last() : na
+    runUp  = close[20] > 0 ? (close / close[20] - 1) * 100 : na
+    [nT, nT > 0 ? sumA / nT : na, nT > 0 ? maxA : na, mN > 0 ? sumM / mN : na, ups, hN, hC, lastMv, stampT, runUp]
+
+[pN, pAvg, pMax, pAtrM, pUp, pHN, pHC, pLast, pStampT, pRun] = request.security(syminfo.tickerid, "D", prep(), lookahead=barmerge.lookahead_off)
+
+// ───────────────────────── next report date ─────────────────────────
+futT      = earnings.future_time
+confirmed = not na(futT) and futT > timenow
+nextT     = confirmed ? futT : not na(pStampT) ? pStampT + 91 * 86400000 : na
+daysNext  = not na(nextT) ? math.round((nextT - timenow) / 86400000.0) : na
+upPct     = pN > 0 ? pUp / pN * 100 : na
+heldPct   = pHN > 0 ? pHC / pHN * 100 : na
+
+pf(float v) => na(v) ? "n/a" : str.tostring(v, "0.0") + "%"
+
+// ───────────────────────── explanation box ─────────────────────────
+var table prepT = na
+if showBox and barstate.islast
+    if not na(prepT)
+        prepT.delete()
+    pos = switch boxPos
+        "Top right"    => position.top_right
+        "Bottom right" => position.bottom_right
+        "Top left"     => position.top_left
+        => position.bottom_left
+    tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
+    prepT := table.new(pos, 1, 7, bgcolor=color.new(#131722, 10), border_color=color.new(color.gray, 60), border_width=1, frame_color=color.new(color.gray, 40), frame_width=1)
+    dTxt = na(daysNext) ? "unknown" : daysNext < 0 ? "due now or overdue (estimate)" : "in " + str.tostring(daysNext) + " days"
+    nextTxt = "Next report: " + dTxt + (confirmed ? " (" + str.format_time(futT, "MMM d", syminfo.timezone) + ")" : na(nextT) ? "" : " — ESTIMATED as last report + 91 days; confirm on the earnings calendar or in IBKR")
+    sizeTxt = pN > 0 ? "Last " + str.tostring(pN) + " reports: typical move ±" + str.tostring(pAvg, "0.0") + "%" + (na(pAtrM) ? "" : " (about " + str.tostring(pAtrM, "0.0") + "× a normal day)") + ", largest ±" + str.tostring(pMax, "0.0") + "%. Last reaction " + (na(pLast) ? "n/a" : (pLast >= 0 ? "+" : "") + str.tostring(pLast, "0.0") + "%") + "." : "No earnings reactions found for this symbol."
+    dirTxt  = pN > 0 ? "Direction: up " + str.tostring(pUp) + " of " + str.tostring(pN) + ", down " + str.tostring(pN - pUp) + " of " + str.tostring(pN) + "." : ""
+    heldTxt = pHN > 0 ? "Gap held 20 days: " + str.tostring(pHC) + " of " + str.tostring(pHN) + " reactions (" + pf(heldPct) + "). Held = price never went back to the pre-earnings close." : "Gap held: not enough completed reactions yet."
+    runTxt  = "Last 20 days (the run-up, when the report is still ahead): " + (na(pRun) ? "n/a" : (pRun >= 0 ? "+" : "") + str.tostring(pRun, "0.0") + "%") + "."
+    doTxt   = pN > 0 ? "What to do: a position held through the report should be able to absorb about ±" + str.tostring(pAvg, "0.0") + "% (its typical move); the largest recent move was ±" + str.tostring(pMax, "0.0") + "%. After the report, switch to Earnings Reaction for the hold odds. History, not a forecast; not financial advice." : "What to do: no history to size against; check the earnings calendar and options-implied move instead."
+    prepT.cell(0, 0, "EARNINGS PREP · " + syminfo.ticker, text_color=color.white, text_size=tsz, text_halign=text.align_left, bgcolor=color.new(#2962FF, 40))
+    prepT.cell(0, 1, wrap(nextTxt, 64), text_color=confirmed ? color.white : color.new(color.orange, 10), text_size=tsz, text_halign=text.align_left)
+    prepT.cell(0, 2, wrap(sizeTxt, 64), text_color=color.white, text_size=tsz, text_halign=text.align_left)
+    prepT.cell(0, 3, wrap(dirTxt, 64), text_color=color.new(color.white, 15), text_size=tsz, text_halign=text.align_left)
+    prepT.cell(0, 4, wrap(heldTxt, 64), text_color=color.new(#80CBC4, 0), text_size=tsz, text_halign=text.align_left)
+    prepT.cell(0, 5, wrap(runTxt, 64), text_color=color.new(color.white, 15), text_size=tsz, text_halign=text.align_left)
+    prepT.cell(0, 6, wrap(doTxt, 64), text_color=color.new(color.orange, 20), text_size=tsz, text_halign=text.align_left)
+
+// ───────────────────────── Pine Screener columns (hidden on the chart) ─────────────────────────
+scrDisp = display.pine_screener + display.data_window
+plot(daysNext, "Days to next report (estimated as last + 91 days when no date is published)", display=scrDisp)
+plot(confirmed ? 1 : 0, "Next date published (1 = yes, 0 = estimate)", display=scrDisp)
+plot(pAvg, "Typical reaction % (average size, last reports)", display=scrDisp)
+plot(pMax, "Largest reaction % (last reports)", display=scrDisp)
+plot(pAtrM, "Typical reaction in normal days (ATRs)", display=scrDisp)
+plot(upPct, "Up reactions % (share that went up)", display=scrDisp)
+plot(heldPct, "Gap held 20d % (share of past reactions that held)", display=scrDisp)
+plot(pLast, "Last reaction % (most recent report)", display=scrDisp)
+plot(pRun, "Run-up into earnings % (last 20 days; meaningful before the report)", display=scrDisp)
+plot(pN, "Reports used (n)", display=scrDisp)
+
+alertcondition(not na(daysNext) and daysNext >= 0 and daysNext <= 7, "Earnings within 7 days", "{{ticker}} reports earnings within about 7 days (estimated if no date is published). Open the chart: the Earnings Prep box shows its typical and largest recent reactions and how often the gap held. Size any position held through the report for that range.")

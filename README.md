@@ -18,6 +18,7 @@ kept there and is not in this repo (see `.gitignore`).
 | `daily_regime.pine` | ES Daily Bias | v3.2 | Morning bias from S&P signals (context, not a trigger) | Bias study |
 | `trendline_breaks.pine` | Trendlines & Breaks | v9.3 | Auto trendlines, live current-trend lines, break / retest labels | Study 7: no edge, drawing aid only |
 | `earnings_reaction.pine` | Earnings Reaction | v2.6 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns with evidence tier | Study 11c |
+| `earnings_prep.pine` | Earnings Prep | v1.0 | Stocks, before a report: typical / largest reaction, up vs down, how often the gap held, run-up; built for Pine Screener | Study 11c method (descriptive) |
 | `retired/expected_move.pine` | Expected Move Bands | v3 | Retired 2026-11-29 (noise; strikes picked by delta) | — |
 
 Every indicator follows the same rule: each signal, label and alert explains what it means and what to do next,
@@ -28,6 +29,7 @@ with an always-visible on-chart box.
 | Setup | Script | What it finds |
 |---|---|---|
 | [Earnings hold](screeners/trading-view/earnings_hold.md) | Earnings Reaction v2.6 | S&P 500 / Nasdaq 100 names in the 20 days after earnings: is the reaction holding, and how often have gaps of that size held |
+| [Earnings prep](screeners/trading-view/earnings_prep.md) | Earnings Prep v1.0 | Holdings or names reporting soon: how big their reactions usually are, which way, and whether the gap held |
 
 ## Research (`research/`)
 

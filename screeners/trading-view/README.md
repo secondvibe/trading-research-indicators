@@ -17,3 +17,4 @@ Limits that apply to every Pine Screener setup:
 | Setup | Script | Status |
 |---|---|---|
 | [Earnings hold](earnings_hold.md) | `indicators/trading-view/earnings_reaction.pine` (Earnings Reaction v2.6) | Live; tested on the S&P 500 2026-11-29 |
+| [Earnings prep](earnings_prep.md) | `indicators/trading-view/earnings_prep.pine` (Earnings Prep v1.0) | Live; tested on the S&P 500 2026-11-29 |
