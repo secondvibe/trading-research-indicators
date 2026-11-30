@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Vol Regime (VIX)  ·  v1.1  ·  2026-11-28 (card §B bands first, decision D2)
+// Vol Regime (VIX)  ·  v1.2  ·  2026-11-30 (box says "daily": the state is read from daily VIX closes on every chart)
 // Volatility state for sizing and option pricing. Works in its own pane on any chart.
 // HEADLINE = the playbook's Step 0 §B gate: VIX < 18 / 18-28 / > 28 and contango vs backwardation (Rule 3).
 // The percentile state below it is secondary context from Study 6.
@@ -216,7 +216,7 @@ if barstate.islast and boxPos != "Off"
     tsz = boxSize == "Tiny" ? size.tiny : boxSize == "Normal" ? size.normal : size.small
     vbox := table.new(pos, 1, compact ? 3 : 6, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(stColNow, 40))
     asOf = na(vT) ? "-" : str.format_time(vT, "MMM dd", "America/New_York")
-    head = "VOL: " + (state == "" ? "warming up" : state) + " · VIX " + str.tostring(vix, "#.0") + " (" + str.tostring(vPct, "#") + " pct)" + (term == "BACKWARDATION" ? " · BACKWARDATION" : term == "CALM" ? " · calm curve" : "")
+    head = "VOL (daily): " + (state == "" ? "warming up" : state) + " · VIX " + str.tostring(vix, "#.0") + " (" + str.tostring(vPct, "#") + " pct)" + (term == "BACKWARDATION" ? " · BACKWARDATION" : term == "CALM" ? " · calm curve" : "")
     numbers = "VIX " + str.tostring(vix, "#.00") + " vs 20-day EMA " + str.tostring(vEma, "#.00") + (rising ? " (rising)" : " (falling)") + " · percentile " + str.tostring(vPct, "#") + " (HIGH above " + str.tostring(lvHi, "#.0") + ", LOW below " + str.tostring(lvLo, "#.0") + ")\nVIX/VIX3M " + str.tostring(r3, "#.000") + " · VIX9D/VIX " + str.tostring(r9, "#.000") + "\n1-day expected move (1x): ±" + str.tostring(emPct, "#.00") + "% = ±" + str.tostring(emPts, "#") + " index points (as of " + asOf + " close)"
     tip = desc(state) + "\nNext: " + nextFor(state) + "\n\nTerm structure: " + termTxt(term) + (r9Txt == "" ? "" : "\nNear term: " + r9Txt) + "\n\n" + numbers + "\n\nNot a direction signal: VIX trend did not predict SPX returns (Study 6). Use it for size, strike distance and whether premium is well paid." + custom
     gHead = "§B: VIX " + str.tostring(vix, "#.0") + " " + band + " (" + bandRange + ") · " + (bwNow ? "BACKWARDATION" : "contango") + " → " + gateShort

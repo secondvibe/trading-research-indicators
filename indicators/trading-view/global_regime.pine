@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Global Regime  ·  v1.3  ·  2026-11-29 (daily EMA lines + name tags on intraday charts, EMA cross labels/alerts, ▲▼ on regime changes)
+// Global Regime  ·  v1.4  ·  2026-11-30 (Auto preset: clocks one timeframe above the chart; timeframe shown in the box and tags)
 // Trend regime for ANY chart, read from the chart symbol's own price.
 // Plan: "Global Regime Indicator — Research & Plan" (Claude doc)
 //
@@ -12,6 +12,10 @@
 // Study 5 (Nov 2026, 15 assets, daily): the states sort RISK, not direction. DOWNTREND was followed by ~1.4x normal
 // volatility, UPTREND by ~0.9x; no state predicted returns. Tested entry: Dip buy = PULLBACK IN UPTREND + RSI(2) < 10
 // (+1.4% vs normal over 5 days, positive on 13/15 assets; ~200 distinct dates, so promising, not proven).
+// AUTO preset (v1.4): both clocks run one timeframe above the chart (1-5m chart -> 1h, 15-30m -> 4h, 1-4h -> daily,
+// daily -> weekly, weekly+ -> monthly) with the Swing settings (EMA 10/20, close vs 200 SMA), so the regime follows
+// the chart you view but always shows the next-bigger picture.  UNTESTED below daily; Dip buy shows only on daily.
+// The box says which timeframe the regime is read from, e.g. "Regime (1h): DOWNTREND".
 // Higher-timeframe values use completed bars only (no repainting).
 // Hover the labels or the status box for explanations. Alerts: "Once per bar close".
 // ═══════════════════════════════════════════════════════════════════════════
@@ -19,7 +23,7 @@
 indicator("Global Regime", shorttitle="Regime", overlay=true, max_labels_count=300)
 
 // ───────────────────────── Inputs ─────────────────────────
-preset = input.string("Swing", "Preset", options=["Day", "Swing", "Position", "Custom"], tooltip="Day: EMA 9/21 on the chart + daily close vs 50-day. Swing: daily EMA 10/20 + daily close vs 200-day. Position: daily EMA 20/50 + 12-month return. Custom: use the settings below.", group="Preset", display=display.none)
+preset = input.string("Swing", "Preset", options=["Auto", "Day", "Swing", "Position", "Custom"], tooltip="Auto: both clocks one timeframe above the chart (1-5m -> 1h, 15-30m -> 4h, 1-4h -> daily, daily -> weekly) with EMA 10/20 + close vs 200 SMA; untested below daily. Day: EMA 9/21 on the chart + daily close vs 50-day. Swing: daily EMA 10/20 + daily close vs 200-day. Position: daily EMA 20/50 + 12-month return. Custom: use the settings below.", group="Preset", display=display.none)
 
 stTfIn   = input.timeframe("D", "Short-term clock: timeframe", tooltip="Blank = chart timeframe. A higher timeframe uses its last completed bar.", group="Custom: short-term clock", display=display.none)
 stMethIn = input.string("EMA pair", "Method", options=["EMA pair", "SMA pair", "Supertrend"], group="Custom: short-term clock", display=display.none)
@@ -77,13 +81,16 @@ showVolL = input.bool(false, "Volatility high labels", group="Show on chart", di
 showX    = input.bool(true, "EMA cross labels (short-term clock flips)", group="Show on chart", tooltip="Marks the completed daily close where the fast average crossed the slow one (EMA 10 / 20 on the Swing preset). Study 5: context for risk, not a direction signal.", display=display.none)
 
 // ───────────────────────── Preset resolution ─────────────────────────
-stTf   = preset == "Day" ? "" : preset == "Swing" ? "D" : preset == "Position" ? "D" : stTfIn
+chSec  = timeframe.in_seconds()
+autoTf = chSec <= 300 ? "60" : chSec <= 1800 ? "240" : chSec <= 14400 ? "D" : chSec < 604800 ? "W" : "M"
+isAuto = preset == "Auto"
+stTf   = isAuto ? autoTf : preset == "Day" ? "" : preset == "Swing" ? "D" : preset == "Position" ? "D" : stTfIn
 stMeth = preset == "Custom" ? stMethIn : "EMA pair"
-fast   = preset == "Day" ? 9 : preset == "Swing" ? 10 : preset == "Position" ? 20 : fastIn
-slow   = preset == "Day" ? 21 : preset == "Swing" ? 20 : preset == "Position" ? 50 : slowIn
-ltTf   = preset == "Custom" ? ltTfIn : "D"
-ltMeth = preset == "Day" ? "Price vs SMA" : preset == "Swing" ? "Price vs SMA" : preset == "Position" ? "N-bar return" : ltMethIn
-ltLen  = preset == "Day" ? 50 : preset == "Swing" ? 200 : preset == "Position" ? 252 : ltLenIn
+fast   = preset == "Day" ? 9 : preset == "Swing" or isAuto ? 10 : preset == "Position" ? 20 : fastIn
+slow   = preset == "Day" ? 21 : preset == "Swing" or isAuto ? 20 : preset == "Position" ? 50 : slowIn
+ltTf   = isAuto ? autoTf : preset == "Custom" ? ltTfIn : "D"
+ltMeth = preset == "Day" or preset == "Swing" or isAuto ? "Price vs SMA" : preset == "Position" ? "N-bar return" : ltMethIn
+ltLen  = preset == "Day" ? 50 : preset == "Swing" or isAuto ? 200 : preset == "Position" ? 252 : ltLenIn
 
 tfSec    = timeframe.in_seconds()
 stHigher = stTf != "" and timeframe.in_seconds(stTf) > tfSec
@@ -173,7 +180,7 @@ volTag  = na(volRk) ? "" : volRk < volCalm ? "calm" : volRk > volHigh ? "high" :
 strUp   = (not na(ext) and ext >= strAtr) or (not na(rsiV) and rsiV >= rsiHi)
 strDn   = (not na(ext) and ext <= -strAtr) or (not na(rsiV) and rsiV <= rsiLo)
 
-dip    = state == "PULLBACK IN UPTREND" and not na(rsiV) and rsiV < dipRsi
+dip    = state == "PULLBACK IN UPTREND" and not na(rsiV) and rsiV < dipRsi and (not isAuto or stTf == "D")   // Dip buy was tested on daily only
 dipNew = dip and not dip[1]
 strUpNew = strUp and not strUp[1]
 strDnNew = strDn and not strDn[1]
@@ -200,15 +207,19 @@ whatNext(string st) =>
         => ""
 shortWords = stMeth == "Supertrend" ? "Supertrend (" + str.tostring(stAtrIn) + ", " + str.tostring(stMulIn) + ")" : (stMeth == "SMA pair" ? "SMA " : "EMA ") + str.tostring(fast) + " vs " + str.tostring(slow)
 longWords  = ltMeth == "N-bar return" ? "close vs " + str.tostring(ltLen) + " bars ago" : ltMeth == "MA cross (50 vs length)" ? "EMA 50 vs " + str.tostring(ltLen) : "close vs " + str.tostring(ltLen) + (ltMeth == "Price vs EMA" ? " EMA" : " SMA")
-tfWord(string tf) => tf == "" ? "chart" : tf == "D" ? "daily" : tf == "W" ? "weekly" : tf
+tfMin(string tf) =>
+    n = str.tonumber(tf)
+    na(n) ? tf : n >= 60 and n % 60 == 0 ? str.tostring(n / 60, "#") + "h" : str.tostring(n, "#") + "m"
+tfWord(string tf) => tf == "" ? (timeframe.isintraday ? tfMin(timeframe.period) : timeframe.period) : tf == "D" or tf == "1D" ? "daily" : tf == "W" or tf == "1W" ? "weekly" : tf == "M" or tf == "1M" ? "monthly" : tfMin(tf)
+rgTfTxt  = stTf == ltTf ? tfWord(stTf) : tfWord(stTf) + " / " + tfWord(ltTf)
 clockTxt = "Short-term: " + shortWords + " (" + tfWord(stTf) + ") " + (stUp ? "up" : "down") + " · Long-term: " + longWords + " (" + tfWord(ltTf) + ") " + (ltUp ? "up" : "down")
-untested = "Study 5 (15 assets, daily): states sort risk, not direction."
+untested = "Study 5 (15 assets, daily): states sort risk, not direction." + (isAuto and stTf != "D" ? " This chart reads the regime from " + tfWord(stTf) + " bars: untested below daily." : "")
 
 // ───────────────────────── Plots, background, labels ─────────────────────────
 plot(showMas and not stHigher and stMeth != "Supertrend" ? maF : na, "Short-term fast", colFast, 2)
 plot(showMas and not stHigher and stMeth != "Supertrend" ? maS : na, "Short-term slow", colSlow, 2)
-plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maF : na, "Daily fast (intraday)", colFast, 2, plot.style_stepline)
-plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maS : na, "Daily slow (intraday)", colSlow, 2, plot.style_stepline)
+plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maF : na, "Higher-timeframe fast (intraday)", colFast, 2, plot.style_stepline)
+plot(showMas and showDEma and stHigher and stMeth != "Supertrend" ? maS : na, "Higher-timeframe slow (intraday)", colSlow, 2, plot.style_stepline)
 plot(showMas and not ltHigher and ltMeth != "N-bar return" and ltMeth != "MA cross (50 vs length)" ? ltMa : na, "Long-term average", color.new(color.gray, 10), 2)
 // Name tags at the right edge so the two lines are identifiable at a glance
 var label tagF = na
@@ -218,7 +229,7 @@ if barstate.islast
     label.delete(tagS)
     emaOn = showMas and stMeth != "Supertrend" and (not stHigher or showDEma)
     if emaOn and not na(maF) and not na(maS)
-        tfTxt = stHigher ? "Daily " : ""
+        tfTxt = stHigher ? tfWord(stTf) + " " : ""
         mWord = stMeth == "SMA pair" ? "SMA " : "EMA "
         tagF := label.new(bar_index + 2, maF, tfTxt + mWord + str.tostring(fast) + " (fast) " + str.tostring(maF, format.mintick), style=label.style_label_left, color=colFast, textcolor=color.black, size=size.small, tooltip="Short-term clock, fast average. Above the slow line = short-term clock UP.")
         tagS := label.new(bar_index + 2, maS, tfTxt + mWord + str.tostring(slow) + " (slow) " + str.tostring(maS, format.mintick), style=label.style_label_left, color=colSlow, textcolor=color.white, size=size.small, tooltip="Short-term clock, slow average. Fast above slow = UP; fast below slow = DOWN. Study 5: sorts risk, not direction.")
@@ -275,7 +286,7 @@ if barstate.islast and boxPos != "Off"
     bg   = color.new(color.black, 30)
     tags = "ADX " + str.tostring(adx, "#") + (strong ? " strong" : adx < adxRange ? " weak" : "") + " · vol " + volTag + " (" + str.tostring(volRk, "#") + " pct)" + (strUp ? " · stretched up" : strDn ? " · stretched down" : "") + (dip ? " · DIP BUY" : "")
     tip = desc(state) + "\nNext: " + whatNext(state) + "\n\n" + clockTxt + "\nADX " + str.tostring(adx, "#.0") + ": below " + str.tostring(adxRange) + " = range, above " + str.tostring(adxStrong) + " = strong.\nVolatility: ATR % of price ranks " + str.tostring(volRk, "#") + " of 100 vs the last " + str.tostring(volLook) + " bars (calm below " + str.tostring(volCalm) + ", high above " + str.tostring(volHigh) + ").\nStretch: " + str.tostring(ext, "#.0") + " ATR from EMA " + str.tostring(strEma) + ", RSI(" + str.tostring(rsiLen) + ") " + str.tostring(rsiV, "#") + ". Stretched moves tend to pause or snap back.\nPreset: " + preset + ".\n" + untested + (dip ? "\n\n" + dipTip : "")
-    gbox.cell(0, pad, "Regime: " + (state == "" ? "warming up" : state) + "   " + tags, text_color=stCol(state), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip=tip + (showBack and backTxt != "" ? "\n\n" + backTxt : ""))
+    gbox.cell(0, pad, "Regime (" + rgTfTxt + "): " + (state == "" ? "warming up" : state) + "   " + tags, text_color=stCol(state), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip=tip + (showBack and backTxt != "" ? "\n\n" + backTxt : ""))
     if not compact
         gbox.cell(0, pad + 1, clockTxt, text_color=color.new(color.white, 30), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip="The two trend clocks behind the state. Change them under Preset → Custom.")
         gbox.cell(0, pad + 2, showBack ? backTxt : "", text_color=color.new(color.white, 45), bgcolor=bg, text_size=tsz, text_halign=text.align_left, tooltip="Market backdrop from the S&P 500. For ES/SPX use the ES Daily Bias indicator for the tested S&P signals.")

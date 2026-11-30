@@ -1,5 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Trendlines & Breaks  ·  v9.3  ·  2026-11-29 (thicker, brighter lines; live current-trend lines)
+// Trendlines & Breaks  ·  v9.4  ·  2026-11-30 (live lines name their timeframe and span; box compares the current leg
+// with the higher-timeframe regime, e.g. "5m up-leg against the 1h downtrend")
 // Auto trendlines, break / retest detection with volume + VWAP confirmation,
 // and an entry / stop / target plan. Any symbol, 2m to 1D.
 // Guide: https://claude.ai/artifact/BPU1aHs1GxQDnD2G9AT8Py
@@ -70,6 +71,7 @@ infoSize  = input.string("Small", "Box text size", options=["Tiny", "Small", "No
 resCol    = input.color(#FF5252, "Resistance line (down trend)", group="Colors", display=display.none)
 supCol    = input.color(#00E676, "Support line (up trend)",      group="Colors", display=display.none)
 lineW     = input.int(3, "Line width (newest / live line)", minval=1, maxval=5, tooltip="Older active lines and broken lines are drawn one step thinner.", group="Colors", display=display.none)
+rgMode    = input.string("Auto (one step up)", "Compare the current leg with the regime on", options=["Auto (one step up)", "Daily", "Off"], tooltip="Auto matches Global Regime's Auto preset (1-5m chart -> 1h, 15-30m -> 4h, 1-4h -> daily, daily -> weekly). Daily matches its Swing preset. Same clocks: EMA 10 vs 20 and close vs 200 SMA, completed bars. Approximate: the Regime box is the authority (it also confirms state changes over several bars).", group="Display", display=display.none)
 colBrkUp  = input.color(color.green,  "Break up",        inline="s1", group="Colors", display=display.none)
 colBrkDn  = input.color(color.red,    "Break down",      inline="s1", group="Colors", display=display.none)
 colRtUp   = input.color(color.teal,   "Retest long",     inline="s2", group="Colors", display=display.none)
@@ -84,6 +86,21 @@ colT1     = input.color(color.orange, "T1 VWAP",         inline="p2", group="Col
 tfSec  = timeframe.in_seconds()
 useHtf = tlTfIn != "" and timeframe.in_seconds(tlTfIn) > tfSec
 tlTf   = useHtf ? tlTfIn : timeframe.period
+// Higher-timeframe regime for the "trend now" row (v9.4)
+tfMin(string tf) =>
+    n = str.tonumber(tf)
+    na(n) ? tf : n >= 60 and n % 60 == 0 ? str.tostring(n / 60, "#") + "h" : str.tostring(n, "#") + "m"
+tfWord(string tf) => tf == "D" or tf == "1D" ? "daily" : tf == "W" or tf == "1W" ? "weekly" : tf == "M" or tf == "1M" ? "monthly" : tfMin(tf)
+chartTf = timeframe.isintraday ? tfMin(timeframe.period) : tfWord(timeframe.period)
+rgTf    = rgMode == "Daily" ? "D" : tfSec <= 300 ? "60" : tfSec <= 1800 ? "240" : tfSec <= 14400 ? "D" : tfSec < 604800 ? "W" : "M"
+rgCalc() =>
+    [diP, diM, adx] = ta.dmi(14, 14)
+    [ta.ema(close, 10)[1] > ta.ema(close, 20)[1], close[1] > ta.sma(close, 200)[1], adx[1]]
+[rgSt, rgLt, rgAdx] = request.security(syminfo.tickerid, rgTf, rgCalc(), lookahead=barmerge.lookahead_on)
+rgState = rgMode == "Off" or na(rgAdx) ? "" : rgAdx < 20 ? "RANGE" : rgSt and rgLt ? "UPTREND" : rgLt ? "PULLBACK IN UPTREND" : rgSt ? "BOUNCE IN DOWNTREND" : "DOWNTREND"
+spanTxt(int bars) =>
+    secs = bars * tfSec
+    secs < 86400 ? str.tostring(math.round(secs / 3600.0)) + "h" : secs < 86400 * 60 ? str.tostring(math.round(secs / 86400.0)) + " days" : str.tostring(math.round(secs / (86400.0 * 30))) + " months"
 
 atr     = ta.atr(atrLen)
 isIntra = timeframe.isintraday
@@ -219,6 +236,7 @@ var line  liveSup  = na
 var line  liveRes  = na
 var label liveSupT = na
 var label liveResT = na
+var int   legDir   = 0   // +1 = current leg up (the highest high came after the lowest low), -1 = down
 liveTip(bool up) =>
     (up ? "CURRENT UP-TREND LINE (live). Runs from the lowest low of the last " : "CURRENT DOWN-TREND LINE (live). Runs from the highest high of the last ") + str.tostring(liveLook) + " bars through the flattest later " + (up ? "low, so no bar has traded below it since." : "high, so no bar has traded above it since.") + "\nIt is redrawn every bar and is NOT confirmed: it moves as new swings form. A solid line replaces it once two confirmed " + (up ? "higher lows" : "lower highs") + " exist.\nNext: " + (up ? "a close below it says the up-leg is losing steam; check Key Levels and the regime before acting." : "a close above it says the down-leg is losing steam; check Key Levels and the regime before acting.") + "\nBreaks of the live line are not signalled or alerted. Tested: not tested (Study 7 found no edge in confirmed-line breaks)."
 if barstate.islast
@@ -227,6 +245,14 @@ if barstate.islast
     label.delete(liveSupT)
     label.delete(liveResT)
     nB = math.min(liveLook, bar_index)
+    lo0 = 0
+    hi0 = 0
+    for k = 0 to math.max(nB - 1, 0)
+        if low[k] < low[lo0]
+            lo0 := k
+        if high[k] > high[hi0]
+            hi0 := k
+    legDir := hi0 < lo0 ? 1 : hi0 > lo0 ? -1 : 0
     if showLive and nB > minGap
         // up-trend: anchor = lowest low
         aL = 0
@@ -243,7 +269,7 @@ if barstate.islast
                     bestJ := j
             if bestJ >= 0 and aL - bestJ >= minGap and not na(bestS) and bestS > 0
                 liveSup := line.new(bar_index - aL, low[aL], bar_index - bestJ, low[bestJ], xloc=xloc.bar_index, extend=extend.right, color=supCol, width=lineW, style=line.style_dotted)
-                liveSupT := label.new(bar_index + 3, low[aL] + bestS * (aL + 3), "live up-trend", style=label.style_label_left, color=color.new(supCol, 75), textcolor=supCol, size=size.tiny, tooltip=liveTip(true))
+                liveSupT := label.new(bar_index + 3, low[aL] + bestS * (aL + 3), "live up-trend (" + chartTf + ", last " + spanTxt(nB) + ")", style=label.style_label_left, color=color.new(supCol, 75), textcolor=supCol, size=size.tiny, tooltip=liveTip(true))
         // down-trend: anchor = highest high
         aH = 0
         for k = 0 to nB - 1
@@ -259,7 +285,7 @@ if barstate.islast
                     bestJ := j
             if bestJ >= 0 and aH - bestJ >= minGap and not na(bestS) and bestS < 0
                 liveRes := line.new(bar_index - aH, high[aH], bar_index - bestJ, high[bestJ], xloc=xloc.bar_index, extend=extend.right, color=resCol, width=lineW, style=line.style_dotted)
-                liveResT := label.new(bar_index + 3, high[aH] + bestS * (aH + 3), "live down-trend", style=label.style_label_left, color=color.new(resCol, 75), textcolor=resCol, size=size.tiny, tooltip=liveTip(false))
+                liveResT := label.new(bar_index + 3, high[aH] + bestS * (aH + 3), "live down-trend (" + chartTf + ", last " + spanTxt(nB) + ")", style=label.style_label_left, color=color.new(resCol, 75), textcolor=resCol, size=size.tiny, tooltip=liveTip(false))
 
 // ───────────────────────── Last-signal record (feeds the info box) ─────────────────────────
 type Sig
@@ -526,9 +552,19 @@ if barstate.islast and infoPos != "Off"
         "Middle left"  => position.middle_left
         => position.bottom_left
     isz = infoSize == "Tiny" ? size.tiny : infoSize == "Normal" ? size.normal : size.small
-    info := table.new(ipos, 1, 5, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(sig.col, 40), border_width=0)
+    info := table.new(ipos, 1, 6, bgcolor=color.new(color.black, 30), frame_width=1, frame_color=color.new(sig.col, 40), border_width=0)
     legendTip = "Signals:\n▲/▼ BREAK = close through a trendline on strong volume (Nx = volume vs 20-bar average)\n▲/▼ weak = break on light volume or wrong side of VWAP\nRETEST ✓ = pullback to the broken line held: usual entry\n✗ FAILED = price closed back through the line: exit\nRed line = falling resistance · Green line = rising support\nDotted \"live\" line = current trend from the latest swing (redrawn each bar, no signals)\n\nStudy 7 (18 mo ES, 2m): no break or retest setup beat random entries (strong breaks -0.00R, retests -0.08R, random +0.05R). Use as context with your plan, not as a stand-alone entry."
+    legWord = legDir > 0 ? "up-leg" : legDir < 0 ? "down-leg" : "no clear leg"
+    rgDn    = rgState == "DOWNTREND" or rgState == "BOUNCE IN DOWNTREND"
+    rgUp    = rgState == "UPTREND" or rgState == "PULLBACK IN UPTREND"
+    verdict = rgState == "" ? "" : rgState == "RANGE" ? "the " + tfWord(rgTf) + " regime is a RANGE (weak trend), so legs tend not to follow through" : legDir > 0 and rgDn ? "AGAINST the " + tfWord(rgTf) + " regime (" + rgState + "): a counter-trend bounce unless it lasts long enough to flip that regime" : legDir < 0 and rgUp ? "AGAINST the " + tfWord(rgTf) + " regime (" + rgState + "): a pullback inside the bigger uptrend" : legDir != 0 ? "WITH the " + tfWord(rgTf) + " regime (" + rgState + ")" : "regime " + rgState
+    nowTxt  = "Trend now: " + chartTf + " " + legWord + " (last " + spanTxt(math.min(liveLook, bar_index)) + ")" + (verdict == "" ? "" : ", " + verdict) + "."
+    turned  = not na(sig.bar) and ((sig.isLong and legDir < 0) or (not sig.isLong and legDir > 0))
+    nowTxt := nowTxt + (turned ? " The last signal points the other way: price has turned since it fired." : "")
+    nowTip  = "Current leg = which extreme came last in the live lookback: the highest high (up-leg: price rose from the low) or the lowest low (down-leg). Regime = EMA 10 vs 20 and close vs 200 SMA on " + tfWord(rgTf) + " bars (completed), ADX below 20 = RANGE; set under Display. Different timeframes can disagree: that is information, not an error."
+    nowCol  = legDir != 0 and ((legDir > 0 and rgDn) or (legDir < 0 and rgUp)) ? color.new(color.orange, 10) : color.new(color.white, 15)
     if na(sig.bar)
+        info.cell(0, 5, wrap(nowTxt, 58), text_color=nowCol, text_size=isz, text_halign=text.align_left, tooltip=nowTip)
         info.cell(0, 0, "Trend Breaks · no signal yet", text_color=color.white, text_size=isz, text_halign=text.align_left, tooltip=legendTip)
         info.cell(0, 1, "Hover this box for a legend. Watching " + str.tostring(resL.size()) + " resistance and " + str.tostring(supL.size()) + " support trendlines.", text_color=color.new(color.white, 25), text_size=isz, text_halign=text.align_left)
     else
@@ -542,7 +578,8 @@ if barstate.islast and infoPos != "Off"
         if sig.plan != ""
             info.cell(0, 2, wrap("Plan: " + sig.plan, 58), text_color=color.new(color.yellow, 10), text_size=isz, text_halign=text.align_left, tooltip="Entry = signal-bar close · stop beyond the bar and broken line · T1 = VWAP (partial) · target = " + str.tostring(rr) + "R")
         info.cell(0, 3, wrap("Next: " + nxt, 58), text_color=color.new(color.white, 25), text_size=isz, text_halign=text.align_left, tooltip="What to do next")
-        info.cell(0, 4, wrap("Tested: no edge vs random entries (Study 7, 18 mo ES). Context, not a stand-alone entry.", 58), text_color=color.new(color.orange, 20), text_size=isz, text_halign=text.align_left, tooltip="Study 7 (18 mo ES, 2m): no break or retest setup beat random entries (strong breaks -0.00R, retests -0.08R, random +0.05R). Use as context with your plan, not as a stand-alone entry.")
+        info.cell(0, 4, wrap(nowTxt, 58), text_color=nowCol, text_size=isz, text_halign=text.align_left, tooltip=nowTip)
+        info.cell(0, 5, wrap("Tested: no edge vs random entries (Study 7, 18 mo ES). Context, not a stand-alone entry.", 58), text_color=color.new(color.orange, 20), text_size=isz, text_halign=text.align_left, tooltip="Study 7 (18 mo ES, 2m): no break or retest setup beat random entries (strong breaks -0.00R, retests -0.08R, random +0.05R). Use as context with your plan, not as a stand-alone entry.")
 
 // ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
 alertcondition(strongUp,  "STRONG break UP (volume + VWAP)",   "{{ticker}} STRONG BREAK UP at {{close}}: closed above a falling trendline on high volume, above VWAP. Buyers in control. Plan: wait for the retest. Study 7: no edge vs random entries on 18 mo ES; context only.")
