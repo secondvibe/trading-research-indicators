@@ -2,7 +2,8 @@
 
 TradingView Pine Script indicators and the research studies behind them (ES / index options, earnings reactions).
 Layout: `indicators/trading-view/` holds the Pine scripts (one file per TradingView indicator, retired ones in
-`retired/`); `research/` holds the study code and results each indicator is based on.
+`retired/`); `screeners/trading-view/` holds Pine Screener setups (which script, universe, filters, how to read the
+columns); `research/` holds the study code and results each indicator is based on.
 
 Private. Working copy lives on the Mac at `~/workspace/projects/trading-research/es-leadlag/`; raw price data is
 kept there and is not in this repo (see `.gitignore`).
@@ -21,6 +22,12 @@ kept there and is not in this repo (see `.gitignore`).
 
 Every indicator follows the same rule: each signal, label and alert explains what it means and what to do next,
 with an always-visible on-chart box.
+
+## Screeners (`screeners/trading-view/`)
+
+| Setup | Script | What it finds |
+|---|---|---|
+| [Earnings hold](screeners/trading-view/earnings_hold.md) | Earnings Reaction v2.6 | S&P 500 / Nasdaq 100 names in the 20 days after earnings: is the reaction holding, and how often have gaps of that size held |
 
 ## Research (`research/`)
 
