@@ -12,7 +12,7 @@ kept there and is not in this repo (see `.gitignore`).
 
 | File | TradingView name | Version | What it does | Tested? |
 |---|---|---|---|---|
-| `key_levels.pine` | Key Levels & S/R Zones | v9.3 | Session, prior day / week / month / quarter, 20-day levels, VWAP, ORH/ORL, range width and position | Study 9 / 10 (prior-quarter low holds, prior-week high breakouts fade) |
+| `key_levels.pine` | Key Levels & S/R Zones | v9.4 | Session, prior day / week / month / quarter, 20-day levels, VWAP, ORH/ORL, range width and position | Study 9 / 10 (prior-quarter low holds, prior-week high breakouts fade) |
 | `global_regime.pine` | Global Regime | v1.4 | 10/20 EMA trend clocks, daily EMAs on intraday charts, cross labels, regime arrows; Auto preset reads the regime one timeframe above the chart (untested below daily) | Regime study |
 | `vol_regime.pine` | Vol Regime (VIX) | v1.2 | VIX band 18-28, term structure, card 1.6 gate | Card study (card 1.6 passes) |
 | `daily_regime.pine` | ES Daily Bias | v3.2 | Morning bias from S&P signals (context, not a trigger) | Bias study |

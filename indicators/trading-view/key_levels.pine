@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Key Levels & S/R Zones  ·  v9.3  ·  2026-11-29 (prior week / month / quarter selector; range width and position rows in the table)
+// Key Levels & S/R Zones  ·  v9.4  ·  2026-11-30 (VWAP lines thicker and brighter, own colour and width settings)
 // Where price is likely to react, on any symbol, 2m to 1D.
 // Guide: Notion > "TradingView Indicators — User Guide"
 //
@@ -88,11 +88,12 @@ colPdl   = color.green
 colPdc   = color.gray
 colOn    = color.purple
 colOr    = color.teal
-colVw    = color.orange
-colAv    = color.new(color.blue, 40)
+colVw    = input.color(#FF9800, "Session VWAP colour", group="Display", display=display.none)
+colAv    = input.color(#40C4FF, "Anchored VWAP colour", group="Display", display=display.none)
 colRnd   = color.new(color.gray, 35)
 colAlert = color.yellow
-wPrior   = input.int(2, "Line width: prior session and VWAP", minval=1, maxval=4, group="Display", display=display.none)
+wPrior   = input.int(2, "Line width: prior session levels", minval=1, maxval=4, group="Display", display=display.none)
+wVwap    = input.int(3, "Line width: session VWAP (anchored VWAP is one less, min 2)", minval=1, maxval=4, tooltip="Session VWAP is drawn only during the regular session (futures: 9:30-16:00 New York), the window Study 8 tested. Right after the open it is only a few bars long.", group="Display", display=display.none)
 wOther   = input.int(1, "Line width: other levels", minval=1, maxval=4, group="Display", display=display.none)
 
 // ───────────────────────── Timeframe handling (2m ... 1D+) ─────────────────────────
@@ -308,11 +309,11 @@ plot(showIt and showOR2 and inRTH ? orlP : na, "OR low",   colOr, wOther, plot.s
 
 // ───────────────────────── VWAPs ─────────────────────────
 bandsOn = showIt and showVW2 and showBands and inRTH
-plot(bandsOn ? vb1u : na, "VWAP +1σ", color.new(colVw, 55), 1, plot.style_linebr, display=display.pane)
-plot(bandsOn ? vb1d : na, "VWAP -1σ", color.new(colVw, 55), 1, plot.style_linebr, display=display.pane)
-plot(bandsOn ? vb2u : na, "VWAP +2σ", color.new(colVw, 75), 1, plot.style_linebr, display=display.pane)
-plot(bandsOn ? vb2d : na, "VWAP -2σ", color.new(colVw, 75), 1, plot.style_linebr, display=display.pane)
-plot(showIt and showVW2 and inRTH ? rthVwap : na, "Session VWAP", colVw, wPrior, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb1u : na, "VWAP +1σ", color.new(colVw, 30), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb1d : na, "VWAP -1σ", color.new(colVw, 30), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb2u : na, "VWAP +2σ", color.new(colVw, 50), 1, plot.style_linebr, display=display.pane)
+plot(bandsOn ? vb2d : na, "VWAP -2σ", color.new(colVw, 50), 1, plot.style_linebr, display=display.pane)
+plot(showIt and showVW2 and inRTH ? rthVwap : na, "Session VWAP", colVw, wVwap, plot.style_linebr, display=display.pane)
 
 var float apv = 0.0
 var float av  = 0.0
@@ -325,7 +326,7 @@ if afterAnchor
     apv += hlc3 * volume
     av  += volume
 avwap = afterAnchor and av > 0 ? apv / av : na
-plot(showAVWAP and recent ? avwap : na, "Anchored VWAP", colAv, wOther, display=display.pane)
+plot(showAVWAP and recent ? avwap : na, "Anchored VWAP", colAv, math.max(2, wVwap - 1), display=display.pane)
 
 // ───────────────────────── Swing pivots from higher timeframe ─────────────────────────
 // [1] + lookahead_on = only completed HTF bars, no repainting
