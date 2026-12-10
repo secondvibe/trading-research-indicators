@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Key Levels & S/R Zones  ·  v9.4  ·  2026-11-30 (VWAP lines thicker and brighter, own colour and width settings)
+// Key Levels & S/R Zones  ·  v9.5  ·  2026-12-10 (follows the visible chart range: scroll back and the levels show that period)
 // Where price is likely to react, on any symbol, 2m to 1D.
 // Guide: Notion > "TradingView Indicators — User Guide"
 //
@@ -25,6 +25,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Key Levels & S/R Zones", shorttitle="Key Levels", overlay=true, max_lines_count=50, max_labels_count=100)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 // ───────────────────────── Inputs ─────────────────────────
 sessMode = input.string("Auto", "Session source", options=["Auto", "Symbol regular session", "Custom"], tooltip="Auto: futures use the custom session below (US cash hours), everything else uses the symbol's own regular session.", group="Sessions", display=display.none)
@@ -213,7 +218,7 @@ onlP = brk(onLow)
 orhP = brk(orH)
 orlP = brk(orL)
 
-recent  = time >= last_bar_time - hrs * 3600000   // v8: was the wall clock, so lines vanished on weekends
+recent  = followView and not na(viewStartT) ? time >= viewStartT and time <= viewEndT : time >= last_bar_time - hrs * 3600000   // v9.5: follow the visible range; v8: was the wall clock
 showIt  = isIntra and recent
 showON2 = showON and isIntra
 showOR2 = showOR and isIntra
@@ -269,7 +274,7 @@ var line[] tLines = array.new<line>()
 var label[] rLabels = array.new<label>()
 tLine(float v, color c, int w, string st) =>
     line.new(bar_index - 150, v, bar_index + lblOffset, v, color=c, width=w, style=st)
-if barstate.islast
+if atView
     for l in tLines
         l.delete()
     tLines.clear()
@@ -380,7 +385,7 @@ if showZones and pivChanged
 // Pick the zones nearest to price on each recent bar, sorted by price, into fixed plot slots
 float z1 = na, float z2 = na, float z3 = na, float z4 = na, float z5 = na, float z6 = na
 int c1 = na, int c2 = na, int c3 = na, int c4 = na, int c5 = na, int c6 = na
-zRecent = recent and bar_index >= last_bar_index - 150   // v9.2: zones only around the current price area, not across old history
+zRecent = recent and (followView ? time >= viewEndT - 150 * tfSec * 1000 : bar_index >= last_bar_index - 150)   // v9.2: zones only near the right edge, not across old history
 if showZones and zRecent and zMid.size() > 0
     tm = zMid.copy()
     tc = zCnt.copy()
@@ -441,7 +446,7 @@ rLvl(int k) =>
     v != v[1] ? na : v
 rOn(int k) => showRound and zRecent and k > -roundCount and k <= roundCount and math.abs(rBase + k * roundStep - close) <= plotRange * rngAtr
 rCol = colRnd
-if barstate.islast
+if atView
     // Round numbers: drawn only at the current price area, each with a price tag (v9.2 fix: they used to be
     // plotted as "nth round number from price" slots, which left unlabeled grey fragments across the history)
     for l in rLabels
@@ -496,7 +501,7 @@ addLbl(label[] arr, float price, string txt, color col) =>
         lc.push(col)
 chartAtr = ta.atr(atrLen)
 
-if barstate.islast
+if atView
     // labels
     for l in lbls
         l.delete()
@@ -588,7 +593,7 @@ if barstate.islast
 
 // ───────────────────────── Levels table ─────────────────────────
 var table tbl = na
-if barstate.islast and showTable
+if atView and showTable
     pos = switch tblPos
         "Bottom left"  => position.bottom_left
         "Bottom right" => position.bottom_right

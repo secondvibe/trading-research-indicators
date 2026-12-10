@@ -12,17 +12,19 @@ kept there and is not in this repo (see `.gitignore`).
 
 | File | TradingView name | Version | What it does | Tested? |
 |---|---|---|---|---|
-| `key_levels.pine` | Key Levels & S/R Zones | v9.4 | Session, prior day / week / month / quarter, 20-day levels, VWAP, ORH/ORL, range width and position | Study 9 / 10 (prior-quarter low holds, prior-week high breakouts fade) |
-| `global_regime.pine` | Global Regime | v1.4 | 10/20 EMA trend clocks, daily EMAs on intraday charts, cross labels, regime arrows; Auto preset reads the regime one timeframe above the chart (untested below daily) | Regime study |
-| `vol_regime.pine` | Vol Regime (VIX) | v1.2 | VIX band 18-28, term structure, card 1.6 gate | Card study (card 1.6 passes) |
-| `daily_regime.pine` | ES Daily Bias | v3.2 | Morning bias from S&P signals (context, not a trigger) | Bias study |
-| `trendline_breaks.pine` | Trendlines & Breaks | v9.4 | Auto trendlines, live current-trend lines (labelled with timeframe and span), break / retest labels, "trend now" row comparing the current leg with the higher-timeframe regime | Study 7: no edge, drawing aid only |
-| `earnings_reaction.pine` | Earnings Reaction | v2.6 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns with evidence tier | Study 11c |
-| `earnings_prep.pine` | Earnings Prep | v1.0 | Stocks, before a report: typical / largest reaction, up vs down, how often the gap held, run-up; built for Pine Screener | Study 11c method (descriptive) |
+| `key_levels.pine` | Key Levels & S/R Zones | v9.5 | Session, prior day / week / month / quarter, 20-day levels, VWAP, ORH/ORL, range width and position | Study 9 / 10 (prior-quarter low holds, prior-week high breakouts fade) |
+| `global_regime.pine` | Global Regime | v1.5 | 10/20 EMA trend clocks, daily EMAs on intraday charts, cross labels, regime arrows; Auto preset reads the regime one timeframe above the chart (untested below daily) | Regime study |
+| `vol_regime.pine` | Vol Regime (VIX) | v1.3 | VIX band 18-28, term structure, card 1.6 gate | Card study (card 1.6 passes) |
+| `daily_regime.pine` | ES Daily Bias | v3.3 | Morning bias from S&P signals (context, not a trigger) | Bias study |
+| `trendline_breaks.pine` | Trendlines & Breaks | v9.5 | Auto trendlines, live current-trend lines (labelled with timeframe and span), break / retest labels, "trend now" row comparing the current leg with the higher-timeframe regime | Study 7: no edge, drawing aid only |
+| `earnings_reaction.pine` | Earnings Reaction | v2.7 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns with evidence tier | Study 11c |
+| `earnings_prep.pine` | Earnings Prep | v1.1 | Stocks, before a report: typical / largest reaction, up vs down, how often the gap held, run-up; built for Pine Screener | Study 11c method (descriptive) |
 | `retired/expected_move.pine` | Expected Move Bands | v3 | Retired 2026-11-29 (noise; strikes picked by delta) | — |
 
 Every indicator follows the same rule: each signal, label and alert explains what it means and what to do next,
 with an always-visible on-chart box.
+
+All indicators have a **Follow the visible chart range** setting (on by default since 2026-12-10): lines, labels and the box follow what is on screen, so scrolling back shows that period and the box describes the last bar in view. Alerts always use the latest bar. Note: TradingView pins each chart's copy of a script to the version it was added with; after a new save, check the chart uses the latest version (legend → source code shows "historical version" if not) and re-add it if needed.
 
 ## Screeners (`screeners/trading-view/`)
 

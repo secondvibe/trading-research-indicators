@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// Earnings Prep  ·  v1.0  ·  2026-11-29 (how this stock usually reacts to earnings, before the next report)
+// Earnings Prep  ·  v1.1  ·  2026-12-10 (follows the visible chart range: the box describes the last bar in view)
 // Before a report, shows how big this stock's recent earnings reactions were, which way they went, and whether the
 // reaction-day gap held for 20 days.  Built for Pine Screener (tradingview.com/pine-screener) on a watchlist of
 // holdings or of names reporting soon, and readable on a daily chart through the box.
@@ -15,6 +15,11 @@
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Earnings Prep", shorttitle="Earn Prep", overlay=true, max_bars_back=600)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 nUse    = input.int(8, "Reports to use", minval=3, maxval=12, tooltip="How many of the most recent reports the stats use. 8 = about two years.")
 showBox = input.bool(true, "Show explanation box")
@@ -144,7 +149,7 @@ pf(float v) => na(v) ? "n/a" : str.tostring(v, "0.0") + "%"
 
 // ───────────────────────── explanation box ─────────────────────────
 var table prepT = na
-if showBox and barstate.islast
+if showBox and atView
     if not na(prepT)
         prepT.delete()
     pos = switch boxPos

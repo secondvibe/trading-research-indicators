@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Vol Regime (VIX)  ·  v1.2  ·  2026-11-30 (box says "daily": the state is read from daily VIX closes on every chart)
+// Vol Regime (VIX)  ·  v1.3  ·  2026-12-10 (follows the visible chart range: the box shows the state as of the last bar in view)
 // Volatility state for sizing and option pricing. Works in its own pane on any chart.
 // HEADLINE = the playbook's Step 0 §B gate: VIX < 18 / 18-28 / > 28 and contango vs backwardation (Rule 3).
 // The percentile state below it is secondary context from Study 6.
@@ -16,6 +16,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Vol Regime (VIX)", shorttitle="Vol Regime", overlay=false, max_labels_count=300)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 // ───────────────────────── Inputs ─────────────────────────
 vixSym = input.symbol("CBOE:VIX", "Volatility index", tooltip="VIX for S&P 500 / ES. VXN = Nasdaq 100, RVX = Russell 2000 (the tested numbers are for VIX / SPX only).", group="Data", display=display.none)
@@ -205,7 +210,7 @@ if showCalm and calmSt
 
 // ───────────────────────── Status box ─────────────────────────
 var table vbox = na
-if barstate.islast and boxPos != "Off"
+if atView and boxPos != "Off"
     if not na(vbox)
         vbox.delete()
     pos = switch boxPos

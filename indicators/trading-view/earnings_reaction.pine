@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Earnings Reaction  ·  v2.6  ·  2026-11-29 (screener shows plain hold / extend percentages like the chart box; reaction day confirmed by gap + volume)
+// Earnings Reaction  ·  v2.7  ·  2026-12-10 (follows the visible chart range: scroll back to a past report and the levels, box and history show that report)
 // After a stock reports, marks the levels that matter and shows what history says about whether the move
 // HOLDS (stays beyond a level) or EXTENDS further.  Two sources of odds, side by side:
 //   THIS STOCK (live)   the script walks through every past report of the symbol on the chart, groups the
@@ -45,6 +45,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Earnings Reaction", shorttitle="Earn Reaction", overlay=true, max_lines_count=60, max_labels_count=60)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 // ───────────────────────── Inputs ─────────────────────────
 showDays = input.int(30, "Show levels for (trading days after the reaction)", minval=5, maxval=120, tooltip="Hold odds were measured over 10 and 20 days and mostly fade by 30. Levels disappear after this many days.", group="Levels", display=display.none)
@@ -335,11 +340,13 @@ evt() =>
                     bTg20.set(i, 1 - fracBelow(side == 1 ? up20 : dn20, math.abs(eMv.get(i)) / 2))
     // per-stock statistics by direction and size band (only on the most recent daily bars, to keep it fast)
     string stats = ""
-    if timenow - time < 10 * 86400000
+    gateT = followView and not na(chart.right_visible_bar_time) ? chart.right_visible_bar_time : timenow   // v2.7: also build the stats around the last bar in view
+    nearNow = timenow - time < 10 * 86400000 or math.abs(gateT - time) < 10 * 86400000
+    if nearNow
         stats := aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 0, 2) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 2, 5) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 5, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, -1, 0, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 0, 2) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 2, 5) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 5, 1e9) + "|" + aggB(eMv, oPC10, bPC10, oPC20, bPC20, oEx10, bEx10, oTg20, bTg20, oDr20, eRt, 1, 0, 1e9)
     // history of the last 12 reports: time, reaction %, EPS, estimate, +1w, +2w, +1m, +2m, pre-earnings close held 20d
     string hist = ""
-    if timenow - time < 10 * 86400000 and eRb.size() > 0
+    if nearNow and eRb.size() > 0
         last = eRb.size() - 1
         for i = last to math.max(0, last - 11)
             hist += (hist == "" ? "" : "|") + str.tostring(eRt.get(i)) + "," + f1(eMv.get(i)) + "," + (na(eEAa.get(i)) ? "x" : str.tostring(eEAa.get(i), "#.##")) + "," + (na(eEEa.get(i)) ? "x" : str.tostring(eEEa.get(i), "#.##")) + "," + f1(oR5.get(i)) + "," + f1(oR10.get(i)) + "," + f1(oR21.get(i)) + "," + f1(oR42.get(i)) + "," + (na(oPC20.get(i)) ? "x" : str.tostring(oPC20.get(i)))
@@ -477,7 +484,7 @@ mk(int t1, int t2, float y, color c, string st, string txt, string tip) =>
     lns.push(line.new(t1, y, t2, y, xloc=xloc.bar_time, extend=extend.none, color=c, width=lineW, style=st))
     lbs.push(label.new(t2, y, txt, xloc=xloc.bar_time, style=label.style_label_left, color=color.new(c, 80), textcolor=c, size=size.tiny, tooltip=tip))
 stockTip(string what, float a, float bb, string h) => "This stock (" + bandName + ", n=" + str.tostring(sN) + "): " + what + " " + pf(a) + " vs " + pf(bb) + " on its normal days (" + h + ")."
-if barstate.islast
+if atView
     for l in lns
         l.delete()
     for x in lbs
@@ -499,7 +506,7 @@ if barstate.islast
 
 // ───────────────────────── Box ─────────────────────────
 var table infoT = na
-if barstate.islast
+if atView
     if not na(infoT)
         infoT.delete()
     if boxPos != "Off"
@@ -537,7 +544,7 @@ retTxt(float v) => na(v) ? "…" : str.tostring(v, "+0.0;-0.0") + "%"
 retCol(float v) => na(v) ? color.new(color.gray, 20) : v >= 0 ? color.new(#00E676, 0) : color.new(#FF5252, 0)
 var table histT = na
 var label[] marks = array.new<label>()
-if barstate.islast
+if atView
     if not na(histT)
         histT.delete()
     for x in marks

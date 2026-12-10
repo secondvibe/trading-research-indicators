@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Global Regime  ·  v1.4  ·  2026-11-30 (Auto preset: clocks one timeframe above the chart; timeframe shown in the box and tags)
+// Global Regime  ·  v1.5  ·  2026-12-10 (follows the visible chart range: the box shows the regime as of the last bar in view)
 // Trend regime for ANY chart, read from the chart symbol's own price.
 // Plan: "Global Regime Indicator — Research & Plan" (Claude doc)
 //
@@ -21,6 +21,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Global Regime", shorttitle="Regime", overlay=true, max_labels_count=300)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 // ───────────────────────── Inputs ─────────────────────────
 preset = input.string("Swing", "Preset", options=["Auto", "Day", "Swing", "Position", "Custom"], tooltip="Auto: both clocks one timeframe above the chart (1-5m -> 1h, 15-30m -> 4h, 1-4h -> daily, daily -> weekly) with EMA 10/20 + close vs 200 SMA; untested below daily. Day: EMA 9/21 on the chart + daily close vs 50-day. Swing: daily EMA 10/20 + daily close vs 200-day. Position: daily EMA 20/50 + 12-month return. Custom: use the settings below.", group="Preset", display=display.none)
@@ -224,7 +229,7 @@ plot(showMas and not ltHigher and ltMeth != "N-bar return" and ltMeth != "MA cro
 // Name tags at the right edge so the two lines are identifiable at a glance
 var label tagF = na
 var label tagS = na
-if barstate.islast
+if atView
     label.delete(tagF)
     label.delete(tagS)
     emaOn = showMas and stMeth != "Supertrend" and (not stHigher or showDEma)
@@ -267,7 +272,7 @@ backTxt = na(spxT) ? "" : "S&P backdrop: SPX " + (spxUp ? "above" : "below") + "
 
 // ───────────────────────── Status box ─────────────────────────
 var table gbox = na
-if barstate.islast and boxPos != "Off"
+if atView and boxPos != "Off"
     if not na(gbox)
         gbox.delete()
     pos = switch boxPos

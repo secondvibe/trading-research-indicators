@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Trendlines & Breaks  ·  v9.4  ·  2026-11-30 (live lines name their timeframe and span; box compares the current leg
+// Trendlines & Breaks  ·  v9.5  ·  2026-12-10 (follows the visible chart range: live trendlines fit the bars on screen; box compares the current leg
 // with the higher-timeframe regime, e.g. "5m up-leg against the 1h downtrend")
 // Auto trendlines, break / retest detection with volume + VWAP confirmation,
 // and an entry / stop / target plan. Any symbol, 2m to 1D.
@@ -24,6 +24,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //@version=6
 indicator("Trendlines & Breaks", shorttitle="Trend Breaks", overlay=true, max_lines_count=300, max_labels_count=400, max_bars_back=1000)
+
+followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
+viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
+viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
+atView     = followView ? time == viewEndT : barstate.islast
 
 // ───────────────────────── Inputs ─────────────────────────
 tlTfIn    = input.timeframe("", "Trendline timeframe (blank = chart)", tooltip="Draw trendlines from a higher timeframe on this chart, e.g. 60 on a 2m chart or D on a 1h chart. Breaks are still checked on every chart bar. A timeframe at or below the chart's is ignored.", group="Trendlines", display=display.none)
@@ -237,14 +242,18 @@ var line  liveRes  = na
 var label liveSupT = na
 var label liveResT = na
 var int   legDir   = 0   // +1 = current leg up (the highest high came after the lowest low), -1 = down
+var int   liveN    = 0   // bars the live lines were fitted on
+var int   visCnt   = 0   // v9.5: bars from the left edge of the view up to this bar
+visCnt := followView and not na(viewStartT) and time >= viewStartT ? visCnt + 1 : 0
 liveTip(bool up) =>
-    (up ? "CURRENT UP-TREND LINE (live). Runs from the lowest low of the last " : "CURRENT DOWN-TREND LINE (live). Runs from the highest high of the last ") + str.tostring(liveLook) + " bars through the flattest later " + (up ? "low, so no bar has traded below it since." : "high, so no bar has traded above it since.") + "\nIt is redrawn every bar and is NOT confirmed: it moves as new swings form. A solid line replaces it once two confirmed " + (up ? "higher lows" : "lower highs") + " exist.\nNext: " + (up ? "a close below it says the up-leg is losing steam; check Key Levels and the regime before acting." : "a close above it says the down-leg is losing steam; check Key Levels and the regime before acting.") + "\nBreaks of the live line are not signalled or alerted. Tested: not tested (Study 7 found no edge in confirmed-line breaks)."
-if barstate.islast
+    (up ? "CURRENT UP-TREND LINE (live). Runs from the lowest low of the last " : "CURRENT DOWN-TREND LINE (live). Runs from the highest high of the last ") + str.tostring(liveN) + " bars (the visible bars when Follow the visible chart range is on) through the flattest later " + (up ? "low, so no bar has traded below it since." : "high, so no bar has traded above it since.") + "\nIt is redrawn every bar and is NOT confirmed: it moves as new swings form. A solid line replaces it once two confirmed " + (up ? "higher lows" : "lower highs") + " exist.\nNext: " + (up ? "a close below it says the up-leg is losing steam; check Key Levels and the regime before acting." : "a close above it says the down-leg is losing steam; check Key Levels and the regime before acting.") + "\nBreaks of the live line are not signalled or alerted. Tested: not tested (Study 7 found no edge in confirmed-line breaks)."
+if atView
     line.delete(liveSup)
     line.delete(liveRes)
     label.delete(liveSupT)
     label.delete(liveResT)
-    nB = math.min(liveLook, bar_index)
+    nB = followView and visCnt > 0 ? math.min(math.max(visCnt, 20), 990, bar_index) : math.min(liveLook, bar_index)
+    liveN := nB
     lo0 = 0
     hi0 = 0
     for k = 0 to math.max(nB - 1, 0)
@@ -542,7 +551,7 @@ wrap(string txt, int w) =>
     out + (out == "" ? "" : "\n") + ln
 
 var table info = na
-if barstate.islast and infoPos != "Off"
+if atView and infoPos != "Off"
     if not na(info)
         info.delete()
     ipos = switch infoPos
@@ -558,7 +567,7 @@ if barstate.islast and infoPos != "Off"
     rgDn    = rgState == "DOWNTREND" or rgState == "BOUNCE IN DOWNTREND"
     rgUp    = rgState == "UPTREND" or rgState == "PULLBACK IN UPTREND"
     verdict = rgState == "" ? "" : rgState == "RANGE" ? "the " + tfWord(rgTf) + " regime is a RANGE (weak trend), so legs tend not to follow through" : legDir > 0 and rgDn ? "AGAINST the " + tfWord(rgTf) + " regime (" + rgState + "): a counter-trend bounce unless it lasts long enough to flip that regime" : legDir < 0 and rgUp ? "AGAINST the " + tfWord(rgTf) + " regime (" + rgState + "): a pullback inside the bigger uptrend" : legDir != 0 ? "WITH the " + tfWord(rgTf) + " regime (" + rgState + ")" : "regime " + rgState
-    nowTxt  = "Trend now: " + chartTf + " " + legWord + " (last " + spanTxt(math.min(liveLook, bar_index)) + ")" + (verdict == "" ? "" : ", " + verdict) + "."
+    nowTxt  = "Trend now: " + chartTf + " " + legWord + " (last " + spanTxt(liveN) + ")" + (verdict == "" ? "" : ", " + verdict) + "."
     turned  = not na(sig.bar) and ((sig.isLong and legDir < 0) or (not sig.isLong and legDir > 0))
     nowTxt := nowTxt + (turned ? " The last signal points the other way: price has turned since it fired." : "")
     nowTip  = "Current leg = which extreme came last in the live lookback: the highest high (up-leg: price rose from the low) or the lowest low (down-leg). Regime = EMA 10 vs 20 and close vs 200 SMA on " + tfWord(rgTf) + " bars (completed), ADX below 20 = RANGE; set under Display. Different timeframes can disagree: that is information, not an error."
