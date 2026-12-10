@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Vol Regime (VIX)  ·  v1.3  ·  2026-12-10 (follows the visible chart range: the box shows the state as of the last bar in view)
+// Vol Regime (VIX)  ·  v1.4  ·  2026-12-10 (fix: box kept after a timeframe change; follows the visible chart range: the box shows the state as of the last bar in view)
 // Volatility state for sizing and option pricing. Works in its own pane on any chart.
 // HEADLINE = the playbook's Step 0 §B gate: VIX < 18 / 18-28 / > 28 and contango vs backwardation (Rule 3).
 // The percentile state below it is secondary context from Study 6.
@@ -20,7 +20,11 @@ indicator("Vol Regime (VIX)", shorttitle="Vol Regime", overlay=false, max_labels
 followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
 viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
 viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
-atView     = followView ? time == viewEndT : barstate.islast
+atViewRaw  = followView ? time <= viewEndT and (na(time_close) or time_close > viewEndT) : barstate.islast   // the bar that contains the right edge of the view
+var bool viewHit = false
+if atViewRaw
+    viewHit := true
+atView     = atViewRaw or (barstate.islast and not viewHit)   // fallback: draw on the latest bar if no bar matched (e.g. right after a timeframe change)
 
 // ───────────────────────── Inputs ─────────────────────────
 vixSym = input.symbol("CBOE:VIX", "Volatility index", tooltip="VIX for S&P 500 / ES. VXN = Nasdaq 100, RVX = Russell 2000 (the tested numbers are for VIX / SPX only).", group="Data", display=display.none)

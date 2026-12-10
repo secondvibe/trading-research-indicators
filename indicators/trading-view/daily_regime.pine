@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// ES Daily Bias (S&P signals)  ·  v3.3  ·  2026-12-10 (follows the visible chart range: the box shows the bias as of the last bar in view)  ·  was v3.2  ·  2026-11-28 (signals labelled context, not card triggers: decision D4)
+// ES Daily Bias (S&P signals)  ·  v3.4  ·  2026-12-10 (fix: box kept after a timeframe change; follows the visible chart range: the box shows the bias as of the last bar in view)  ·  was v3.2  ·  2026-11-28 (signals labelled context, not card triggers: decision D4)
 // Tested daily long AND short bias signals for ES / S&P 500 (SPX data, Dec 2008 - Nov 2026).
 // Works on daily and intraday charts. Always uses the latest COMPLETED cash close (no lookahead).
 // Research: Notion > Trading > Research > "ES Lead-Lag & Reversal Studies (Nov 2026)"
@@ -25,7 +25,11 @@ indicator("ES Daily Bias (S&P signals)", shorttitle="ES Bias", overlay=true, max
 followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
 viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
 viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
-atView     = followView ? time == viewEndT : barstate.islast
+atViewRaw  = followView ? time <= viewEndT and (na(time_close) or time_close > viewEndT) : barstate.islast   // the bar that contains the right edge of the view
+var bool viewHit = false
+if atViewRaw
+    viewHit := true
+atView     = atViewRaw or (barstate.islast and not viewHit)   // fallback: draw on the latest bar if no bar matched (e.g. right after a timeframe change)
 
 // ───────────────────────── Inputs ─────────────────────────
 spxSym   = input.symbol("SP:SPX", "S&P 500 index", group="Data", display=display.none)

@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Trendlines & Breaks  ·  v9.5  ·  2026-12-10 (follows the visible chart range: live trendlines fit the bars on screen; box compares the current leg
+// Trendlines & Breaks  ·  v9.6  ·  2026-12-10 (fix: live lines and box kept after a timeframe change; follows the visible chart range: live trendlines fit the bars on screen; box compares the current leg
 // with the higher-timeframe regime, e.g. "5m up-leg against the 1h downtrend")
 // Auto trendlines, break / retest detection with volume + VWAP confirmation,
 // and an entry / stop / target plan. Any symbol, 2m to 1D.
@@ -28,7 +28,11 @@ indicator("Trendlines & Breaks", shorttitle="Trend Breaks", overlay=true, max_li
 followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
 viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
 viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
-atView     = followView ? time == viewEndT : barstate.islast
+atViewRaw  = followView ? time <= viewEndT and (na(time_close) or time_close > viewEndT) : barstate.islast   // the bar that contains the right edge of the view
+var bool viewHit = false
+if atViewRaw
+    viewHit := true
+atView     = atViewRaw or (barstate.islast and not viewHit)   // fallback: draw on the latest bar if no bar matched (e.g. right after a timeframe change)
 
 // ───────────────────────── Inputs ─────────────────────────
 tlTfIn    = input.timeframe("", "Trendline timeframe (blank = chart)", tooltip="Draw trendlines from a higher timeframe on this chart, e.g. 60 on a 2m chart or D on a 1h chart. Breaks are still checked on every chart bar. A timeframe at or below the chart's is ignored.", group="Trendlines", display=display.none)

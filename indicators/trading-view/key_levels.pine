@@ -1,12 +1,14 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Key Levels & S/R Zones  ·  v9.5  ·  2026-12-10 (follows the visible chart range: scroll back and the levels show that period)
+// Key Levels & S/R Zones  ·  v9.7  ·  2026-12-10 (fix: lines and box kept after a timeframe change; VWAP side cue: line green above / red below, table says for how many bars)
 // Where price is likely to react, on any symbol, 2m to 1D.
 // Guide: Notion > "TradingView Indicators — User Guide"
 //
 // Legend
 //   PDH / PDL / PDC  prior session high / low / close (daily chart: prior day)
 //   ONH / ONL        overnight high / low          ORH / ORL  opening range 9:30-10:00 ET
-//   VWAP             session VWAP (orange)         AVWAP      anchored VWAP (blue, week start)
+//   VWAP             session VWAP: green = closes above it, red = below, orange = at it (inside the buffer)
+//   VWAP ▲6 / ▼6 / ≈ table and tag: closed above / below VWAP for 6 bars in a row / at VWAP
+//   AVWAP            anchored VWAP (cyan, week start)
 //   Shaded band      swing S/R zone; label "Zone 3x" = three swing points cluster there (more = stronger)
 //   ALERT            your custom level (strike / stop), yellow line
 //   Gray lines       round numbers (e.g. every 50 pts on ES)
@@ -29,7 +31,11 @@ indicator("Key Levels & S/R Zones", shorttitle="Key Levels", overlay=true, max_l
 followView = input.bool(true, "Follow the visible chart range", tooltip="On: lines, labels and the box follow what is on screen. Scroll back and they show that period; the box describes the last bar in view (scroll to the latest bar for the live reading). Off: everything is anchored to the latest bar, as before. Alerts always use the latest bar.", display=display.none)
 viewEndT   = followView and not na(chart.right_visible_bar_time) ? math.min(chart.right_visible_bar_time, last_bar_time) : last_bar_time
 viewStartT = followView and not na(chart.left_visible_bar_time) ? chart.left_visible_bar_time : int(na)
-atView     = followView ? time == viewEndT : barstate.islast
+atViewRaw  = followView ? time <= viewEndT and (na(time_close) or time_close > viewEndT) : barstate.islast   // the bar that contains the right edge of the view
+var bool viewHit = false
+if atViewRaw
+    viewHit := true
+atView     = atViewRaw or (barstate.islast and not viewHit)   // fallback: draw on the latest bar if no bar matched (e.g. right after a timeframe change)
 
 // ───────────────────────── Inputs ─────────────────────────
 sessMode = input.string("Auto", "Session source", options=["Auto", "Symbol regular session", "Custom"], tooltip="Auto: futures use the custom session below (US cash hours), everything else uses the symbol's own regular session.", group="Sessions", display=display.none)
@@ -99,6 +105,9 @@ colRnd   = color.new(color.gray, 35)
 colAlert = color.yellow
 wPrior   = input.int(2, "Line width: prior session levels", minval=1, maxval=4, group="Display", display=display.none)
 wVwap    = input.int(3, "Line width: session VWAP (anchored VWAP is one less, min 2)", minval=1, maxval=4, tooltip="Session VWAP is drawn only during the regular session (futures: 9:30-16:00 New York), the window Study 8 tested. Right after the open it is only a few bars long.", group="Display", display=display.none)
+vwSideOn = input.bool(true, "Colour session VWAP by side", tooltip="Green while bars close above VWAP, red while they close below, orange while the close is within the buffer (at VWAP). The VWAP row in the table and the right-edge tag add ▲ / ▼ and how many bars in a row. Untested: Study 8 tested first touches of VWAP, not holding above or below it.", group="Display", display=display.none)
+vwBufAtr = input.float(0.1, "VWAP side buffer (x ATR)", minval=0, step=0.05, tooltip="A close counts as above / below VWAP only when it clears VWAP by more than this share of the 14-bar ATR, so bars chopping across VWAP stay orange. 0 = any close.", group="Display", display=display.none)
+vwHoldN  = input.int(3, "VWAP hold alert after (bars)", minval=1, maxval=50, tooltip="Alerts 'Held above / below session VWAP' fire when this many bars in a row have closed beyond the buffer.", group="Display", display=display.none)
 wOther   = input.int(1, "Line width: other levels", minval=1, maxval=4, group="Display", display=display.none)
 
 // ───────────────────────── Timeframe handling (2m ... 1D+) ─────────────────────────
@@ -318,7 +327,15 @@ plot(bandsOn ? vb1u : na, "VWAP +1σ", color.new(colVw, 30), 1, plot.style_lineb
 plot(bandsOn ? vb1d : na, "VWAP -1σ", color.new(colVw, 30), 1, plot.style_linebr, display=display.pane)
 plot(bandsOn ? vb2u : na, "VWAP +2σ", color.new(colVw, 50), 1, plot.style_linebr, display=display.pane)
 plot(bandsOn ? vb2d : na, "VWAP -2σ", color.new(colVw, 50), 1, plot.style_linebr, display=display.pane)
-plot(showIt and showVW2 and inRTH ? rthVwap : na, "Session VWAP", colVw, wVwap, plot.style_linebr, display=display.pane)
+// v9.6: which side of session VWAP price is closing on, and for how many bars in a row
+vwAtr    = ta.atr(14)
+vwBuf    = vwBufAtr * nz(vwAtr)
+vwSide   = not inRTH or na(rthVwap) ? 0 : close > rthVwap + vwBuf ? 1 : close < rthVwap - vwBuf ? -1 : 0
+var int vwRun = 0
+vwRun   := vwSide == 0 ? 0 : vwSide == vwSide[1] ? vwRun + 1 : 1
+colVwNow = not vwSideOn ? colVw : vwSide == 1 ? #00E676 : vwSide == -1 ? #FF5252 : colVw
+vwTag    = not vwSideOn ? "" : vwSide == 1 ? " ▲" + str.tostring(vwRun) : vwSide == -1 ? " ▼" + str.tostring(vwRun) : " ≈"
+plot(showIt and showVW2 and inRTH ? rthVwap : na, "Session VWAP", colVwNow, wVwap, plot.style_linebr, display=display.pane)
 
 var float apv = 0.0
 var float av  = 0.0
@@ -520,7 +537,7 @@ if atView
         addLbl(lbls, orH, "ORH", colOr)
         addLbl(lbls, orL, "ORL", colOr)
     if showVW2 and inRTH
-        addLbl(lbls, rthVwap, "VWAP", colVw)
+        addLbl(lbls, rthVwap, "VWAP" + vwTag, colVwNow)
     if showAVWAP
         addLbl(lbls, avwap, "AVWAP", colAv)
     if stopLvl > 0
@@ -622,7 +639,7 @@ if atView and showTable
     if showOR2 and inRTH and not na(orL)
         nm.push(shortNames ? "ORL" : "OR low"), px.push(orL), cl.push(colOr)
     if showVW2 and inRTH and not na(rthVwap)
-        nm.push("VWAP"), px.push(rthVwap), cl.push(colVw)
+        nm.push("VWAP" + vwTag), px.push(rthVwap), cl.push(colVwNow)
     if showAVWAP and not na(avwap)
         nm.push(shortNames ? "AVWAP" : "Anchored VWAP"), px.push(avwap), cl.push(colAv)
     if show20 and not na(hi20)
@@ -720,6 +737,8 @@ if atView and showTable
 
 
 // ───────────────────────── Alerts (set to "Once per bar close") ─────────────────────────
+alertcondition(vwSide == 1 and vwRun == vwHoldN, "Held above session VWAP", "{{ticker}} has closed above session VWAP (beyond the buffer) for several bars in a row, now {{close}}. Buyers are holding price above the session average. Next: treat VWAP as the line to hold; a close back below it turns the line orange or red. Untested (Study 8 tested first touches only): context, not an entry.")
+alertcondition(vwSide == -1 and vwRun == vwHoldN, "Held below session VWAP", "{{ticker}} has closed below session VWAP (beyond the buffer) for several bars in a row, now {{close}}. Sellers are holding price below the session average. Next: treat VWAP as the line to reclaim; a close back above it turns the line orange or green. Untested (Study 8 tested first touches only): context, not an entry.")
 alertcondition(ta.crossunder(close, pdl),    "Close below prior session low",  "{{ticker}} closed below the prior session low at {{close}}. Study 8: first touches of the prior low tended to push through (no bounce edge), so a close below favours continuation toward the next level down. Back above = failed breakdown.")
 alertcondition(ta.crossover(close, pdh),     "Close above prior session high", "{{ticker}} closed above the prior session high at {{close}}. Study 8: first touches of the prior high tended to push through (no bounce edge), so a close above favours continuation toward the next level up. Back below = failed breakout.")
 alertcondition(ta.crossunder(close, onLow),  "Close below overnight low",  "{{ticker}} closed below the overnight low at {{close}}. Context only: Study 8 found no edge at the overnight low either way. Check the next level down and your bias tools before acting.")
