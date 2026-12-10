@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Trendlines & Breaks  ·  v9.6  ·  2026-12-10 (fix: live lines and box kept after a timeframe change; follows the visible chart range: live trendlines fit the bars on screen; box compares the current leg
+// Trendlines & Breaks  ·  v9.7  ·  2026-12-10 (strong-break and failed-break labels on by default; live lines kept after a timeframe change; follows the visible chart range: live trendlines fit the bars on screen; box compares the current leg
 // with the higher-timeframe regime, e.g. "5m up-leg against the 1h downtrend")
 // Auto trendlines, break / retest detection with volume + VWAP confirmation,
 // and an entry / stop / target plan. Any symbol, 2m to 1D.
@@ -68,11 +68,11 @@ tzTB      = input.string("America/New_York", "Session timezone", group="Session"
 showResL  = input.bool(true, "Resistance trendlines (falling, red)", inline="ln", group="Show on chart", display=display.none)
 showSupL  = input.bool(true, "Support trendlines (rising, green)", inline="ln2", group="Show on chart", tooltip="Hidden lines are still tracked: breaks, alerts and the Last signal box keep working.", display=display.none)
 showLive  = input.bool(true, "Current trend lines (live, dotted)", group="Show on chart", tooltip="Confirmed trendlines need two swing points that are each confirmed " + "a few bars later, so the leg you are in now often has no solid line yet. The dotted live line fills that gap: it runs from the recent extreme through the flattest later swing so no bar has traded through it. It is redrawn every bar and is not used for break signals or alerts.", display=display.none)
-showBrkUp = input.bool(false, "▲ Strong breaks up", inline="b", group="Show on chart", display=display.none)
-showBrkDn = input.bool(false, "▼ Strong breaks down", inline="b", group="Show on chart", display=display.none)
+showBrkUp = input.bool(true, "▲ Strong breaks up", inline="b", group="Show on chart", display=display.none)
+showBrkDn = input.bool(true, "▼ Strong breaks down", inline="b", group="Show on chart", display=display.none)
 showRtUp  = input.bool(false, "RETEST ✓ long", inline="r", group="Show on chart", display=display.none)
 showRtDn  = input.bool(false, "RETEST ✓ short", inline="r", group="Show on chart", display=display.none)
-showFail  = input.bool(false, "✗ FAILED exit labels", group="Show on chart", tooltip="Weak breaks are set under Confirmation → Weak breaks. Trade-plan lines under Trade plan. Hiding a label only hides it: alerts and the Last signal box still fire.", display=display.none)
+showFail  = input.bool(true, "✗ FAILED exit labels", group="Show on chart", tooltip="Weak breaks are set under Confirmation → Weak breaks. Trade-plan lines under Trade plan. Hiding a label only hides it: alerts and the Last signal box still fire.", display=display.none)
 
 infoPos   = input.string("Bottom left", "Last signal box", options=["Bottom left", "Bottom right", "Top left", "Top right", "Middle left", "Off"], group="Display", display=display.none)
 infoSize  = input.string("Small", "Box text size", options=["Tiny", "Small", "Normal"], group="Display", display=display.none)

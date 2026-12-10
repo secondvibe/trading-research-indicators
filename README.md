@@ -16,7 +16,7 @@ kept there and is not in this repo (see `.gitignore`).
 | `global_regime.pine` | Global Regime | v1.6 | 10/20 EMA trend clocks, daily EMAs on intraday charts, cross labels, regime arrows; Auto preset reads the regime one timeframe above the chart (untested below daily) | Regime study |
 | `vol_regime.pine` | Vol Regime (VIX) | v1.4 | VIX band 18-28, term structure, card 1.6 gate | Card study (card 1.6 passes) |
 | `daily_regime.pine` | ES Daily Bias | v3.4 | Morning bias from S&P signals (context, not a trigger) | Bias study |
-| `trendline_breaks.pine` | Trendlines & Breaks | v9.6 | Auto trendlines, live current-trend lines (labelled with timeframe and span), break / retest labels, "trend now" row comparing the current leg with the higher-timeframe regime | Study 7: no edge, drawing aid only |
+| `trendline_breaks.pine` | Trendlines & Breaks | v9.7 | Auto trendlines, live current-trend lines (labelled with timeframe and span), break / retest labels, "trend now" row comparing the current leg with the higher-timeframe regime | Study 7: no edge, drawing aid only |
 | `earnings_reaction.pine` | Earnings Reaction | v2.8 | Stocks: reaction-day levels, this stock's own hold / extend history, live pre/after-market mode, report history table, Pine Screener columns with evidence tier | Study 11c |
 | `earnings_prep.pine` | Earnings Prep | v1.2 | Stocks, before a report: typical / largest reaction, up vs down, how often the gap held, run-up; built for Pine Screener | Study 11c method (descriptive) |
 | `retired/expected_move.pine` | Expected Move Bands | v3 | Retired 2026-11-29 (noise; strikes picked by delta) | — |
