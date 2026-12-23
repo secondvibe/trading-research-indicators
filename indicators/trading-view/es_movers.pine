@@ -1,28 +1,29 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
-// ES Movers v1.0 — which of the 20 biggest S&P 500 weights are pushing ES right now.
+// ES Movers v1.1 — which of the biggest S&P 500 weights are pushing ES right now.
 // Weights: Slickcharts S&P 500 weights, 2026-12-23. Refresh about quarterly.
 // Context tool only — not tested against outcomes, not a trade signal. Not financial advice.
 //@version=6
-indicator("ES Movers (top-20 S&P weights)", shorttitle="ES Movers", overlay=true)
+indicator("ES Movers (top S&P weights)", shorttitle="ES Movers", overlay=true)
 
 // ───────── Inputs
 grpD     = "Display"
-nRows    = input.int(20, "Rows to show", minval=5, maxval=20, group=grpD, tooltip="How many of the top-20 names to list. The totals always use all 20.")
+nStk     = input.int(20, "Number of stocks", minval=5, maxval=39, group=grpD, tooltip="How many of the biggest S&P 500 weights to track (5–39). 39 is the most your TradingView plan allows: it caps a script at 40 outside-data requests and ES itself uses one. The rows, the Σ total and the read all use this many. More stocks = a taller table.")
 sortBy   = input.string("Rank", "Order rows by", options=["Rank", "Biggest ES impact"], group=grpD, tooltip="Rank = fixed index-weight order (1 = biggest weight). It never scrambles.\nBiggest ES impact = the names adding or taking away the most ES points first.")
-posIn    = input.string("Bottom right", "Table position", options=["Top right", "Middle right", "Bottom right", "Top left", "Middle left", "Bottom left", "Top center", "Bottom center"], group=grpD)
+posIn    = input.string("Middle left", "Table position", options=["Top right", "Middle right", "Bottom right", "Top left", "Middle left", "Bottom left", "Top center", "Bottom center"], group=grpD)
 szIn     = input.string("Small", "Text size", options=["Tiny", "Small", "Normal"], group=grpD)
 showRead = input.bool(true, "Show plain-English read box", group=grpD)
+wrapW    = input.int(30, "Read box line width (characters)", minval=20, maxval=80, group=grpD, tooltip="The read text wraps at this many characters so it never stretches the table columns. Raise it if you want a wider, shorter box.")
 
 grpS     = "Read thresholds"
 flatPct  = input.float(0.10, "ES counts as flat below (|% move|)", minval=0, step=0.05, group=grpS, tooltip="If ES has moved less than this % from its prior daily close, the read says FLAT.")
-minPts   = input.float(3.0, "Ignore pushes smaller than (ES pts)", minval=0, step=0.5, group=grpS, tooltip="A top-20 total or a single stock must be worth at least this many ES points before the read calls it AGAINST or DOMINATING.")
-carryPct = input.float(60, "Leaders CARRY ES when their share ≥ (%)", minval=10, maxval=200, group=grpS, tooltip="Top-20 points as a % of ES's points move. At or above this = the mega-caps are carrying the move. Below = BROAD move.")
+minPts   = input.float(3.0, "Ignore pushes smaller than (ES pts)", minval=0, step=0.5, group=grpS, tooltip="The tracked total or a single stock must be worth at least this many ES points before the read calls it AGAINST or DOMINATING.")
+carryPct = input.float(60, "Leaders CARRY ES when their share ≥ (%)", minval=10, maxval=200, group=grpS, tooltip="Tracked stocks' points as a % of ES's points move. At or above this = the mega-caps are carrying the move. Below = BROAD move.")
 domPct   = input.float(50, "One stock DOMINATES when its share ≥ (%)", minval=10, maxval=200, group=grpS, tooltip="One stock's points as a % of ES's points move.")
 
 // ───────── Data
-var string[] NM = array.from("AAPL", "MSFT", "NVDA", "AMZN", "META", "AVGO", "GOOGL", "GOOG", "TSLA", "BRK.B", "LLY", "WMT", "MU", "V", "JPM", "AMD", "XOM", "JNJ", "MA", "CSCO")
-var float[]  WT = array.from(7.44, 5.08, 4.83, 4.40, 2.81, 2.77, 2.73, 2.55, 2.30, 1.87, 1.77, 1.46, 1.30, 1.23, 1.22, 1.17, 0.97, 0.92, 0.88, 0.77)
-var float WTSUM = WT.sum()
+var string[] NM = array.from("AAPL", "MSFT", "NVDA", "AMZN", "META", "AVGO", "GOOGL", "GOOG", "TSLA", "BRK.B", "LLY", "WMT", "MU", "V", "JPM", "AMD", "XOM", "JNJ", "MA", "CSCO", "ABBV", "PLTR", "COST", "PG", "PANW", "CVX", "KO", "ORCL", "GE", "MRK", "HD", "BAC", "UNH", "INTC", "PM", "ANET", "RTX", "TMO", "IBM")
+var float[]  WT = array.from(7.44, 5.08, 4.83, 4.40, 2.81, 2.77, 2.73, 2.55, 2.30, 1.87, 1.77, 1.46, 1.30, 1.23, 1.22, 1.17, 0.97, 0.92, 0.88, 0.77, 0.77, 0.74, 0.70, 0.61, 0.61, 0.61, 0.60, 0.55, 0.54, 0.51, 0.49, 0.48, 0.47, 0.44, 0.43, 0.43, 0.42, 0.40, 0.40)
+
 
 // Runs in each stock's own context: its price now, its prior-session close, its bar time.
 f_px() =>
@@ -55,10 +56,29 @@ f_get(simple string s) =>
 [c18, p18, t18] = f_get("NYSE:JNJ")
 [c19, p19, t19] = f_get("NYSE:MA")
 [c20, p20, t20] = f_get("NASDAQ:CSCO")
+[c21, p21, t21] = f_get("NYSE:ABBV")
+[c22, p22, t22] = f_get("NASDAQ:PLTR")
+[c23, p23, t23] = f_get("NASDAQ:COST")
+[c24, p24, t24] = f_get("NYSE:PG")
+[c25, p25, t25] = f_get("NASDAQ:PANW")
+[c26, p26, t26] = f_get("NYSE:CVX")
+[c27, p27, t27] = f_get("NYSE:KO")
+[c28, p28, t28] = f_get("NYSE:ORCL")
+[c29, p29, t29] = f_get("NYSE:GE")
+[c30, p30, t30] = f_get("NYSE:MRK")
+[c31, p31, t31] = f_get("NYSE:HD")
+[c32, p32, t32] = f_get("NYSE:BAC")
+[c33, p33, t33] = f_get("NYSE:UNH")
+[c34, p34, t34] = f_get("NASDAQ:INTC")
+[c35, p35, t35] = f_get("NYSE:PM")
+[c36, p36, t36] = f_get("NYSE:ANET")
+[c37, p37, t37] = f_get("NYSE:RTX")
+[c38, p38, t38] = f_get("NYSE:TMO")
+[c39, p39, t39] = f_get("NYSE:IBM")
 
-cA = array.from(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20)
-pA = array.from(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20)
-tA = array.from(t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20)
+cA = array.from(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24, c25, c26, c27, c28, c29, c30, c31, c32, c33, c34, c35, c36, c37, c38, c39)
+pA = array.from(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31, p32, p33, p34, p35, p36, p37, p38, p39)
+tA = array.from(t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32, t33, t34, t35, t36, t37, t38, t39)
 
 // ES (or whatever the chart shows): move vs its prior daily close (non-repainting).
 esPc     = request.security(syminfo.tickerid, "D", close[1], lookahead=barmerge.lookahead_on)
@@ -68,17 +88,18 @@ esChgPct = esPc > 0 ? esChg / esPc * 100 : na
 nyDay(int t) => year(t, "America/New_York") * 10000 + month(t, "America/New_York") * 100 + dayofmonth(t, "America/New_York")
 
 // ───────── Per-stock contribution
-chgA   = array.new_float(20, na)
-ptsA   = array.new_float(20, 0.0)
-absA   = array.new_float(20, 0.0)
-staleA = array.new_bool(20, false)
+chgA   = array.new_float(nStk, na)
+ptsA   = array.new_float(nStk, 0.0)
+absA   = array.new_float(nStk, 0.0)
+staleA = array.new_bool(nStk, false)
+float wSum = 0.0
 float tot = 0.0
 int up = 0
 int dn = 0
 int nStale = 0
 float maxAbs = 0.0
 int maxI = 0
-for i = 0 to 19
+for i = 0 to nStk - 1
     float c = cA.get(i)
     float p = pA.get(i)
     int   t = tA.get(i)
@@ -90,6 +111,7 @@ for i = 0 to 19
     absA.set(i, math.abs(pt))
     staleA.set(i, st)
     tot += pt
+    wSum += WT.get(i)
     if st
         nStale += 1
     if ch > 0
@@ -128,14 +150,29 @@ colTxt  = color.new(#D1D4DC, 0)
 cOf(float x, bool st) => st ? colGrey : x > 0 ? colUp : x < 0 ? colDn : colTxt
 
 readTxt = switch state
-    "carry"   => "LEADERS CARRYING ES\nTop 20 add " + fS(tot, "#.0") + " of ES's " + fS(esChg, "#.00") + " pts (" + str.tostring(share, "#") + "%). " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: ES's move rests mostly on a few mega-caps.\nNext: watch the biggest rows — if they stall or reverse, ES loses its main push."
-    "broad"   => "BROAD MOVE\nTop 20 explain only " + str.tostring(share, "#") + "% of ES's " + fS(esChg, "#.00") + " pts. " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: the rest of the market is doing most of the work.\nNext: the move depends less on any single name; mega-cap wobbles matter less."
-    "against" => "MEGA-CAPS AGAINST ES\nTop 20 = " + fS(tot, "#.0") + " pts while ES is " + fS(esChg, "#.00") + ".\nMeaning: the leaders are pulling the other way; ES is moving on the rest of the market or futures flow.\nNext: trust the ES move less; watch whether the leaders turn to join it or ES drifts back toward them."
-    "flat"    => "ES FLAT (" + fS(esChgPct, "#.00") + "%)\nTop 20 net " + fS(tot, "#.0") + " pts; " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: no strong push either way; leaders may be offsetting each other.\nNext: wait for the top rows to line up in one direction."
+    "carry"   => "LEADERS CARRYING ES\nTop " + str.tostring(nStk) + " add " + fS(tot, "#.0") + " of ES's " + fS(esChg, "#.00") + " pts (" + str.tostring(share, "#") + "%). " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: ES's move rests mostly on a few mega-caps.\nNext: watch the biggest rows — if they stall or reverse, ES loses its main push."
+    "broad"   => "BROAD MOVE\nTop " + str.tostring(nStk) + " explain only " + str.tostring(share, "#") + "% of ES's " + fS(esChg, "#.00") + " pts. " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: the rest of the market is doing most of the work.\nNext: the move depends less on any single name; mega-cap wobbles matter less."
+    "against" => "MEGA-CAPS AGAINST ES\nTop " + str.tostring(nStk) + " = " + fS(tot, "#.0") + " pts while ES is " + fS(esChg, "#.00") + ".\nMeaning: the leaders are pulling the other way; ES is moving on the rest of the market or futures flow.\nNext: trust the ES move less; watch whether the leaders turn to join it or ES drifts back toward them."
+    "flat"    => "ES FLAT (" + fS(esChgPct, "#.00") + "%)\nTop " + str.tostring(nStk) + " net " + fS(tot, "#.0") + " pts; " + str.tostring(up) + " up / " + str.tostring(dn) + " down.\nMeaning: no strong push either way; leaders may be offsetting each other.\nNext: wait for the top rows to line up in one direction."
     "closed"  => "CASH MARKET CLOSED\nGrey rows = each stock's LAST SESSION change. ES has traded since, so the ES comparison is off.\nNext: the table goes live at the 9:30 ET open."
     => "WAITING FOR DATA\nNeeds today's stock prices and ES's prior daily close."
 domTxt = domOn ? "\nONE NAME DOMINATING: " + NM.get(maxI) + " " + fS(ptsA.get(maxI), "#.0") + " pts = " + str.tostring(maxAbs / math.abs(esChg) * 100, "#") + "% of ES's move — ES is leaning on it." : ""
-footTxt = "\nWeights: Slickcharts 2026-12-23 · ES pts are estimates · Context only, untested."
+footTxt = "\nWeights: Slickcharts 2026-12-23. ES pts are estimates. Context only, untested."
+wrap(string s, int w) =>
+    string out = ""
+    for para in str.split(s, "\n")
+        string ln = ""
+        for wd in str.split(para, " ")
+            if str.length(ln) == 0
+                ln := wd
+            else if str.length(ln) + 1 + str.length(wd) <= w
+                ln += " " + wd
+            else
+                out += (str.length(out) > 0 ? "\n" : "") + ln
+                ln := wd
+        out += (str.length(out) > 0 ? "\n" : "") + ln
+    out
+
 readCol = switch state
     "carry"   => color.new(colUp, 0)
     "against" => color.new(#FF9800, 0)
@@ -161,7 +198,7 @@ var table tb = na
 if barstate.islast
     if not na(tb)
         tb.delete()
-    tb := table.new(posVal, 5, 25, bgcolor=color.new(#131722, 8), frame_color=color.new(color.gray, 50), frame_width=1, border_color=color.new(color.gray, 80), border_width=1)
+    tb := table.new(posVal, 5, 45, bgcolor=color.new(#131722, 8), frame_color=color.new(color.gray, 50), frame_width=1, border_color=color.new(color.gray, 80), border_width=1)
     hdr = color.new(#2A2E39, 0)
     tb.cell(0, 0, "#",      text_color=colTxt, text_size=szVal, bgcolor=hdr)
     tb.cell(1, 0, "Stock",  text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
@@ -170,11 +207,11 @@ if barstate.islast
     tb.cell(4, 0, "ES pts", text_color=colTxt, text_size=szVal, bgcolor=hdr, tooltip="≈ weight × Chg% × ES price: how many ES points this stock is adding (+) or taking away (−).")
     int[] ord = array.new_int()
     if sortBy == "Rank"
-        for k = 0 to 19
+        for k = 0 to nStk - 1
             ord.push(k)
     else
         ord := absA.sort_indices(order.descending)
-    for r = 0 to nRows - 1
+    for r = 0 to nStk - 1
         i  = ord.get(r)
         st = staleA.get(i)
         ch = chgA.get(i)
@@ -185,31 +222,31 @@ if barstate.islast
         tb.cell(2, row, str.tostring(WT.get(i), "#.00") + "%", text_color=colGrey, text_size=szVal)
         tb.cell(3, row, fS(ch, "#.00") + "%", text_color=cOf(ch, st), text_size=szVal)
         tb.cell(4, row, fS(pt, "#.0"), text_color=cOf(pt, st), text_size=szVal)
-    rT = nRows + 1
+    rT = nStk + 1
     tb.cell(0, rT, "Σ", text_color=colTxt, text_size=szVal, bgcolor=hdr)
-    tb.cell(1, rT, "Top 20", text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
-    tb.cell(2, rT, str.tostring(WTSUM, "#.0") + "%", text_color=colTxt, text_size=szVal, bgcolor=hdr)
-    tb.cell(3, rT, str.tostring(up) + "▲ " + str.tostring(dn) + "▼", text_color=colTxt, text_size=szVal, bgcolor=hdr, tooltip="How many of the 20 are up / down on the day.")
+    tb.cell(1, rT, "Top " + str.tostring(nStk), text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
+    tb.cell(2, rT, str.tostring(wSum, "#.0") + "%", text_color=colTxt, text_size=szVal, bgcolor=hdr)
+    tb.cell(3, rT, str.tostring(up) + "▲ " + str.tostring(dn) + "▼", text_color=colTxt, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are up / down on the day.")
     tb.cell(4, rT, fS(tot, "#.0"), text_color=cOf(tot, nStale > 0), text_size=szVal, bgcolor=hdr)
-    rE = nRows + 2
+    rE = nStk + 2
     tb.cell(0, rE, "", text_size=szVal, bgcolor=hdr)
     tb.cell(1, rE, syminfo.ticker, text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
     tb.cell(2, rE, "actual", text_color=colGrey, text_size=szVal, bgcolor=hdr)
     tb.cell(3, rE, fS(esChgPct, "#.00") + "%", text_color=cOf(esChg, false), text_size=szVal, bgcolor=hdr)
     tb.cell(4, rE, fS(esChg, "#.00"), text_color=cOf(esChg, false), text_size=szVal, bgcolor=hdr, tooltip="Chart symbol's move vs its prior daily close.")
     if showRead
-        rR = nRows + 3
-        tb.cell(0, rR, readTxt + domTxt + footTxt, text_color=readCol, text_size=szVal, text_halign=text.align_left)
+        rR = nStk + 3
+        tb.cell(0, rR, wrap(readTxt + domTxt + footTxt, wrapW), text_color=readCol, text_size=szVal, text_halign=text.align_left)
         tb.merge_cells(0, rR, 4, rR)
 
 // Data window values (also make the read available to alerts)
-plot(tot,   "Top-20 ES pts", display=display.data_window)
+plot(tot,   "Top-N ES pts", display=display.data_window)
 plot(esChg, "ES pts vs prior close", display=display.data_window)
-plot(share, "Top-20 share of ES move (%)", display=display.data_window)
+plot(share, "Top-N share of ES move (%)", display=display.data_window)
 
 // ───────── Alerts (each explains what it means and what to check next)
 isAgainst = state == "against"
 isCarry   = state == "carry"
-alertcondition(isAgainst and not isAgainst[1], "ES Movers: mega-caps AGAINST ES", "ES Movers — MEGA-CAPS AGAINST ES. Meaning: the 20 biggest S&P weights are pushing the opposite way to ES's move, so ES is moving on the rest of the market or futures flow. Next: trust the ES move less and watch whether the leaders turn to join it or ES drifts back toward them. Context only, untested.")
-alertcondition(isCarry and not isCarry[1], "ES Movers: mega-caps CARRYING ES", "ES Movers — LEADERS CARRYING ES. Meaning: the top-20 weights now explain most of ES's move from its prior close. Next: watch the biggest rows; if they stall or reverse, ES loses its main push. Context only, untested.")
-alertcondition(domOn and not domOn[1], "ES Movers: one stock DOMINATING ES", "ES Movers — ONE STOCK DOMINATING. Meaning: a single top-20 stock accounts for a large share of ES's move (see the table for which). Next: ES is leaning on that one name — check its chart and any news before trusting the ES move. Context only, untested.")
+alertcondition(isAgainst and not isAgainst[1], "ES Movers: mega-caps AGAINST ES", "ES Movers — MEGA-CAPS AGAINST ES. Meaning: the biggest S&P weights you track are pushing the opposite way to ES's move, so ES is moving on the rest of the market or futures flow. Next: trust the ES move less and watch whether the leaders turn to join it or ES drifts back toward them. Context only, untested.")
+alertcondition(isCarry and not isCarry[1], "ES Movers: mega-caps CARRYING ES", "ES Movers — LEADERS CARRYING ES. Meaning: the top S&P weights you track now explain most of ES's move from its prior close. Next: watch the biggest rows; if they stall or reverse, ES loses its main push. Context only, untested.")
+alertcondition(domOn and not domOn[1], "ES Movers: one stock DOMINATING ES", "ES Movers — ONE STOCK DOMINATING. Meaning: a single tracked stock accounts for a large share of ES's move (see the table for which). Next: ES is leaning on that one name — check its chart and any news before trusting the ES move. Context only, untested.")
