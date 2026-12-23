@@ -1,5 +1,5 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
-// ES Movers v1.3 — which of the biggest S&P 500 weights are pushing ES right now.
+// ES Movers v1.4 — which of the biggest S&P 500 weights are pushing ES right now.
 // Weights: Slickcharts S&P 500 weights, 2026-12-23. Refresh about quarterly.
 // Context tool only — not tested against outcomes, not a trade signal. Not financial advice.
 //@version=6
@@ -238,9 +238,9 @@ if barstate.islast
     rE = twoCol ? rT : nLeft + 2
     cE = twoCol ? 6 : 0
     tb.cell(0, rT, "Σ", text_color=colTxt, text_size=szVal, bgcolor=hdr)
-    tb.cell(1, rT, "Top " + str.tostring(nStk), text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
-    tb.cell(2, rT, str.tostring(wSum, "#.0") + "%", text_color=colTxt, text_size=szVal, bgcolor=hdr)
-    tb.cell(3, rT, str.tostring(up) + "▲ " + str.tostring(dn) + "▼", text_color=colTxt, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are up / down on the day.")
+    tb.cell(1, rT, "Top " + str.tostring(nStk), text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left, tooltip="These stocks together are " + str.tostring(wSum, "#.0") + "% of the S&P 500.")
+    tb.cell(2, rT, str.tostring(up) + "▲", text_color=colUp, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are up on the day.")
+    tb.cell(3, rT, str.tostring(dn) + "▼", text_color=colDn, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are down on the day.")
     tb.cell(4, rT, fS(tot, "#.0"), text_color=cOf(tot, nStale > 0), text_size=szVal, bgcolor=hdr)
     if twoCol
         tb.cell(5, rT, " ", text_size=szVal, bgcolor=hdr)
