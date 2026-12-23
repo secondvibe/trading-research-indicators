@@ -1,5 +1,5 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
-// ES Movers v1.5 — which of the biggest S&P 500 weights are pushing ES right now,
+// ES Movers v1.6 — which of the biggest S&P 500 weights are pushing ES right now,
 // including after-hours and pre-market moves.
 // Weights: Slickcharts S&P 500 weights, 2026-12-23. Refresh about quarterly.
 // Context tool only — not tested against outcomes, not a trade signal. Not financial advice.
@@ -15,6 +15,13 @@ posIn    = input.string("Bottom left", "Table position", options=["Top right", "
 szIn     = input.string("Small", "Text size", options=["Tiny", "Small", "Normal"], group=grpD)
 showRead = input.bool(true, "Show plain-English read box", group=grpD)
 wrapW    = input.int(30, "Read box line width (characters)", minval=20, maxval=80, group=grpD, tooltip="The read text wraps at this many characters (twice this in the two-column layout) so it never stretches the table columns. Raise it if you want a wider, shorter box.")
+
+grpC     = "Columns"
+shRank   = input.bool(true, "#  (weight rank)", group=grpC, inline="c1")
+shWt     = input.bool(true, "Weight", group=grpC, inline="c1")
+shChg    = input.bool(true, "Chg%", group=grpC, inline="c2", tooltip="Today's regular-session change. The Stock column is always shown.")
+shExt    = input.bool(true, "AH% / Pre%", group=grpC, inline="c2", tooltip="Only appears outside regular hours (Session view = Auto).")
+shPts    = input.bool(true, "ES pts", group=grpC, inline="c3", tooltip="What each stock's move is worth in ES points (AH pts / Pre pts outside regular hours).")
 
 grpS     = "Read thresholds"
 flatPct  = input.float(0.10, "ES counts as flat below (|% move|)", minval=0, step=0.05, group=grpS, tooltip="If ES has moved less than this % (from its prior close in regular hours, or from the regular close after hours / pre-market), the read says FLAT.")
@@ -234,21 +241,39 @@ szVal = switch szIn
     "Normal" => size.normal
     => size.small
 
-bw     = extOn ? 6 : 5                      // columns per block (extra AH% / Pre% column outside regular hours)
+// Visible columns, in order (0 rank · 1 stock · 2 weight · 3 chg · 4 AH/Pre · 5 pts). Stock is always shown.
+int[] COLS = array.new_int()
+if shRank
+    COLS.push(0)
+COLS.push(1)
+if shWt
+    COLS.push(2)
+if shChg
+    COLS.push(3)
+if extOn and shExt
+    COLS.push(4)
+if shPts
+    COLS.push(5)
+bw     = COLS.size()                        // columns per block
 twoCol = nStk > 20                          // more than 20 stocks → two side-by-side blocks
 nLeft  = twoCol ? int((nStk + 1) / 2) : nStk
 cR     = bw + 1                             // first column of the right block
 ptsHdr = extOn ? extLbl + " pts" : "ES pts"
+cx(int key) => COLS.indexof(key)            // column offset of a field inside a block, -1 if hidden
 
-// One block header starting at column c0.
+// Writes one cell if that column is visible.
+put(table t, int c0, int key, int row, string txt, color tc, color bg, sz, string tip = "", string al = text.align_center) =>
+    k = cx(key)
+    if k >= 0
+        t.cell(c0 + k, row, txt, text_color=tc, text_size=sz, bgcolor=bg, tooltip=tip, text_halign=al)
+
 hdrCells(table t, int c0, color bg, sz) =>
-    t.cell(c0,     0, "#",      text_color=colTxt, text_size=sz, bgcolor=bg)
-    t.cell(c0 + 1, 0, "Stock",  text_color=colTxt, text_size=sz, bgcolor=bg, text_halign=text.align_left)
-    t.cell(c0 + 2, 0, "Weight", text_color=colTxt, text_size=sz, bgcolor=bg, tooltip="Share of the S&P 500 (Slickcharts, 2026-12-23).")
-    t.cell(c0 + 3, 0, "Chg%",   text_color=colTxt, text_size=sz, bgcolor=bg, tooltip="Today's regular-session change vs the prior close (frozen at the regular close).")
-    if extOn
-        t.cell(c0 + 4, 0, extLbl + "%", text_color=colTxt, text_size=sz, bgcolor=bg, tooltip=phase == 0 ? "Pre-market move vs yesterday's regular close." : "After-hours move vs today's regular close.")
-    t.cell(c0 + bw - 1, 0, ptsHdr, text_color=colTxt, text_size=sz, bgcolor=bg, tooltip="≈ weight × move × ES price: how many ES points this stock's " + (extOn ? extLbl + " move" : "move today") + " is adding (+) or taking away (−).")
+    put(t, c0, 0, 0, "#", colTxt, bg, sz)
+    put(t, c0, 1, 0, "Stock", colTxt, bg, sz, "", text.align_left)
+    put(t, c0, 2, 0, "Weight", colTxt, bg, sz, "Share of the S&P 500 (Slickcharts, 2026-12-23).")
+    put(t, c0, 3, 0, "Chg%", colTxt, bg, sz, "Today's regular-session change vs the prior close (frozen at the regular close).")
+    put(t, c0, 4, 0, extLbl + "%", colTxt, bg, sz, phase == 0 ? "Pre-market move vs yesterday's regular close." : "After-hours move vs today's regular close.")
+    put(t, c0, 5, 0, ptsHdr, colTxt, bg, sz, "≈ weight × move × ES price: how many ES points this stock's " + (extOn ? extLbl + " move" : "move today") + " is adding (+) or taking away (−).")
 
 var table tb = na
 if barstate.islast
@@ -256,6 +281,7 @@ if barstate.islast
         tb.delete()
     tb := table.new(posVal, 13, 45, bgcolor=color.new(#131722, 8), frame_color=color.new(color.gray, 50), frame_width=1, border_color=color.new(color.gray, 80), border_width=1)
     hdr = color.new(#2A2E39, 0)
+    noBg = color(na)
     hdrCells(tb, 0, hdr, szVal)
     if twoCol
         hdrCells(tb, cR, hdr, szVal)
@@ -274,39 +300,49 @@ if barstate.islast
         pt  = ptsA.get(i)
         c0  = r < nLeft ? 0 : cR
         row = r < nLeft ? r + 1 : r - nLeft + 1
-        tb.cell(c0,     row, str.tostring(i + 1), text_color=colGrey, text_size=szVal)
-        tb.cell(c0 + 1, row, NM.get(i), text_color=st ? colGrey : colTxt, text_size=szVal, text_halign=text.align_left)
-        tb.cell(c0 + 2, row, str.tostring(WT.get(i), "#.00") + "%", text_color=colGrey, text_size=szVal)
-        tb.cell(c0 + 3, row, fS(ch, "#.00") + "%", text_color=extOn ? cOf(ch, true) : cOf(ch, st), text_size=szVal)
-        if extOn
-            tb.cell(c0 + 4, row, fS(ex, "#.00") + "%", text_color=cOf(ex, st), text_size=szVal)
-        tb.cell(c0 + bw - 1, row, fS(pt, "#.0"), text_color=cOf(pt, st), text_size=szVal)
+        put(tb, c0, 0, row, str.tostring(i + 1), colGrey, noBg, szVal)
+        put(tb, c0, 1, row, NM.get(i), st ? colGrey : colTxt, noBg, szVal, "", text.align_left)
+        put(tb, c0, 2, row, str.tostring(WT.get(i), "#.00") + "%", colGrey, noBg, szVal)
+        put(tb, c0, 3, row, fS(ch, "#.00") + "%", extOn ? cOf(ch, true) : cOf(ch, st), noBg, szVal)
+        put(tb, c0, 4, row, fS(ex, "#.00") + "%", cOf(ex, st), noBg, szVal)
+        put(tb, c0, 5, row, fS(pt, "#.0"), cOf(pt, st), noBg, szVal)
     // Totals: one block → Σ row then the ES row under it. Two blocks → Σ under the left, ES under the right.
     rT = nLeft + 1
     rE = twoCol ? rT : nLeft + 2
     cE = twoCol ? cR : 0
     stT = state == "closed"
-    tb.cell(0, rT, "Σ", text_color=colTxt, text_size=szVal, bgcolor=hdr)
-    tb.cell(1, rT, topN, text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left, tooltip="These stocks together are " + str.tostring(wSum, "#.0") + "% of the S&P 500.")
-    tb.cell(2, rT, str.tostring(up) + "▲", text_color=colUp, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are up" + (extOn ? " " + extLbl + "." : " on the day."))
-    tb.cell(3, rT, str.tostring(dn) + "▼", text_color=colDn, text_size=szVal, bgcolor=hdr, tooltip="How many of these stocks are down" + (extOn ? " " + extLbl + "." : " on the day."))
-    if extOn
-        tb.cell(4, rT, fS(extAvg, "#.00") + "%", text_color=cOf(extAvg, stT), text_size=szVal, bgcolor=hdr, tooltip="Weight-averaged " + extLbl + " move of these stocks.")
-    tb.cell(bw - 1, rT, fS(tot, "#.0"), text_color=cOf(tot, stT), text_size=szVal, bgcolor=hdr, tooltip="Total ES points from these stocks' " + (extOn ? extLbl + " moves." : "moves today."))
+    // Fill the whole Σ row with the header colour first, then write what fits the visible columns.
+    for k = 0 to bw - 1
+        tb.cell(k, rT, "", text_size=szVal, bgcolor=hdr)
+    upTxt = str.tostring(up) + "▲"
+    dnTxt = str.tostring(dn) + "▼"
+    cntTip = extOn ? " " + extLbl + "." : " on the day."
+    // Up / down counts go in the Weight and Chg% columns; if those are hidden they move into the Stock cell.
+    nSlots = (shWt ? 1 : 0) + (shChg ? 1 : 0)
+    put(tb, 0, 0, rT, "Σ", colTxt, hdr, szVal)
+    put(tb, 0, 1, rT, nSlots == 0 ? topN + "  " + upTxt + " " + dnTxt : topN, colTxt, hdr, szVal, "These stocks together are " + str.tostring(wSum, "#.0") + "% of the S&P 500. Up / down = how many moved up / down" + cntTip, text.align_left)
+    if nSlots == 2
+        put(tb, 0, 2, rT, upTxt, colUp, hdr, szVal, "How many of these stocks are up" + cntTip)
+        put(tb, 0, 3, rT, dnTxt, colDn, hdr, szVal, "How many of these stocks are down" + cntTip)
+    else if nSlots == 1
+        put(tb, 0, shWt ? 2 : 3, rT, upTxt + " " + dnTxt, colTxt, hdr, szVal, "How many of these stocks are up / down" + cntTip)
+    put(tb, 0, 4, rT, fS(extAvg, "#.00") + "%", cOf(extAvg, stT), hdr, szVal, "Weight-averaged " + extLbl + " move of these stocks.")
+    put(tb, 0, 5, rT, fS(tot, "#.0"), cOf(tot, stT), hdr, szVal, "Total ES points from these stocks' " + (extOn ? extLbl + " moves." : "moves today."))
     if twoCol
         tb.cell(bw, rT, " ", text_size=szVal, bgcolor=hdr)
-    tb.cell(cE,     rE, "", text_size=szVal, bgcolor=hdr)
-    tb.cell(cE + 1, rE, syminfo.ticker, text_color=colTxt, text_size=szVal, bgcolor=hdr, text_halign=text.align_left)
-    tb.cell(cE + 2, rE, "actual", text_color=colGrey, text_size=szVal, bgcolor=hdr)
-    tb.cell(cE + 3, rE, fS(esChgPct, "#.00") + "%", text_color=cOf(esChg, false), text_size=szVal, bgcolor=hdr, tooltip="Chart symbol's move vs its prior daily close.")
-    if extOn
-        tb.cell(cE + 4, rE, fS(esExtPct, "#.00") + "%", text_color=cOf(esExt, false), text_size=szVal, bgcolor=hdr, tooltip="Chart symbol's move since the stocks' last regular close.")
-    tb.cell(cE + bw - 1, rE, fS(esMove, "#.00"), text_color=cOf(esMove, false), text_size=szVal, bgcolor=hdr, tooltip=extOn ? "Chart symbol's points move since the stocks' last regular close." : "Chart symbol's points move vs its prior daily close.")
+    for k = 0 to bw - 1
+        tb.cell(cE + k, rE, "", text_size=szVal, bgcolor=hdr)
+    put(tb, cE, 1, rE, syminfo.ticker, colTxt, hdr, szVal, "", text.align_left)
+    put(tb, cE, 2, rE, "actual", colGrey, hdr, szVal)
+    put(tb, cE, 3, rE, fS(esChgPct, "#.00") + "%", cOf(esChg, false), hdr, szVal, "Chart symbol's move vs its prior daily close.")
+    put(tb, cE, 4, rE, fS(esExtPct, "#.00") + "%", cOf(esExt, false), hdr, szVal, "Chart symbol's move since the stocks' last regular close.")
+    put(tb, cE, 5, rE, fS(esMove, "#.00"), cOf(esMove, false), hdr, szVal, extOn ? "Chart symbol's points move since the stocks' last regular close." : "Chart symbol's points move vs its prior daily close.")
     if showRead
         rR = rE + 1
         cMax = twoCol ? 2 * bw : bw - 1
         tb.cell(0, rR, wrap(readTxt + domTxt + footTxt, twoCol ? wrapW * 2 : wrapW), text_color=readCol, text_size=szVal, text_halign=text.align_left)
-        tb.merge_cells(0, rR, cMax, rR)
+        if cMax > 0
+            tb.merge_cells(0, rR, cMax, rR)
 
 // Data window values
 plot(tot,    "Top-N ES pts (move shown)", display=display.data_window)
