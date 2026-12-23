@@ -1,5 +1,5 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
-// ES Movers v1.2 — which of the biggest S&P 500 weights are pushing ES right now.
+// ES Movers v1.3 — which of the biggest S&P 500 weights are pushing ES right now.
 // Weights: Slickcharts S&P 500 weights, 2026-12-23. Refresh about quarterly.
 // Context tool only — not tested against outcomes, not a trade signal. Not financial advice.
 //@version=6
@@ -9,7 +9,7 @@ indicator("ES Movers (top S&P weights)", shorttitle="ES Movers", overlay=true)
 grpD     = "Display"
 nStk     = input.int(20, "Number of stocks", minval=5, maxval=39, group=grpD, tooltip="How many of the biggest S&P 500 weights to track (5–39). 39 is the most your TradingView plan allows: it caps a script at 40 outside-data requests and ES itself uses one. The rows, the Σ total and the read all use this many. Up to 20 = one column; more than 20 = two side-by-side columns so the table stays short.")
 sortBy   = input.string("Rank", "Order rows by", options=["Rank", "Biggest ES impact"], group=grpD, tooltip="Rank = fixed index-weight order (1 = biggest weight). It never scrambles.\nBiggest ES impact = the names adding or taking away the most ES points first.")
-posIn    = input.string("Middle left", "Table position", options=["Top right", "Middle right", "Bottom right", "Top left", "Middle left", "Bottom left", "Top center", "Bottom center"], group=grpD)
+posIn    = input.string("Bottom left", "Table position", options=["Top right", "Middle right", "Bottom right", "Top left", "Middle left", "Bottom left", "Top center", "Bottom center"], group=grpD)
 szIn     = input.string("Small", "Text size", options=["Tiny", "Small", "Normal"], group=grpD)
 showRead = input.bool(true, "Show plain-English read box", group=grpD)
 wrapW    = input.int(30, "Read box line width (characters)", minval=20, maxval=80, group=grpD, tooltip="The read text wraps at this many characters (twice this in the two-column layout) so it never stretches the table columns. Raise it if you want a wider, shorter box.")
